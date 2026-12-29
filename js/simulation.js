@@ -51,6 +51,12 @@
         windDirection: 1, // +1 right, -1 left
         activeWind: 0.15, // 0..1.6
         mechanismAligned: true,
+        mirror: {
+          angle: 0, // Current animated angle in degrees
+          targetAngle: 0, // Discrete 45-deg steps (0..315)
+          rotating: false,
+          heatEffect: 0
+        },
         driveInput: 0,
         thermalInput: 0,
         heatPower: 1,
@@ -79,6 +85,21 @@
       if (typeof heatPower === 'number') {
         this.state.heatPower = heatPower;
       }
+    }
+
+    /**
+     * Rotates the interactive mirror panel by exactly 45 degrees.
+     * Prevents unintended repeated rotations while a rotation is already in progress.
+     */
+    toggleMirror() {
+      const s = this.state;
+      if (!s || s.outcome || s.mirror.rotating) {
+        return false;
+      }
+      s.mirror.targetAngle = (s.mirror.targetAngle + 45) % 360;
+      s.mirror.rotating = true;
+      this.sound.playClick();
+      return true;
     }
 
     /**
@@ -180,10 +201,31 @@
       s.windDirection = gustWave >= 0 ? 1 : -1;
       s.activeWind = windBase + Math.abs(gustWave) * (0.35 + s.level.id * 0.08);
 
+      // 1b. Smooth 45-degree mirror panel rotation & solar-thermal effect
+      const m = s.mirror;
+      let angleDelta = m.targetAngle - (m.angle % 360);
+      if (angleDelta > 180) angleDelta -= 360;
+      if (angleDelta < -180) angleDelta += 360;
+
+      if (Math.abs(angleDelta) > 0.4) {
+        const step = Math.sign(angleDelta) * Math.min(Math.abs(angleDelta), 180 * dt);
+        m.angle = (m.angle + step + 360) % 360;
+        m.rotating = true;
+      } else {
+        m.angle = m.targetAngle;
+        m.rotating = false;
+      }
+
+      // Mirror orientation influences bimetallic strip heating
+      if (m.targetAngle === 45) m.heatEffect = 11;
+      else if (m.targetAngle === 90) m.heatEffect = 6;
+      else if (m.targetAngle === 180) m.heatEffect = -4; // Shade deflection
+      else m.heatEffect = 0;
+
       // 2. Bimetallic strip thermal dynamics
       const ambientPull = (s.level.ambientTemp - s.temperature) * 0.22;
       const regulatorPower = s.thermalInput * (20 * s.heatPower);
-      s.temperature += (ambientPull + zoneTempDelta + regulatorPower) * dt;
+      s.temperature += (ambientPull + zoneTempDelta + regulatorPower + m.heatEffect) * dt;
       s.temperature = Math.max(MIN_TEMP, Math.min(MAX_TEMP, s.temperature));
 
       const targetPhysicalAngle = TramwaySimulation.tempToAngle(s.temperature);
@@ -293,8 +335,8 @@
       s.swayAngle += s.swayVel * dt;
       s.returnSwayAngle = Math.sin(s.elapsed * 2.2 + 1.4) * (0.04 + s.activeWind * 0.05);
 
-      // Mechanism alignment: strong wind sway misaligns the latch!
-      s.mechanismAligned = Math.abs(s.swayAngle) <= 0.085;
+      // Mechanism alignment: strong wind sway or active mirror rotation misaligns the latch
+      s.mechanismAligned = Math.abs(s.swayAngle) <= 0.085 && !s.mirror.rotating;
 
       const targetVib =
         (!s.circuitClosed ? 3.4 : 0.35) +

@@ -14,6 +14,7 @@
       this.height = 720;
       this.dpr = 1;
       this.hoveredLatch = -1;
+      this.hoveredMirror = false;
       this.snowflakes = Array.from({ length: 95 }, () => ({
         x: Math.random(),
         y: Math.random(),
@@ -87,6 +88,20 @@
       return Math.atan2(p2.y - p1.y, p2.x - p1.x);
     }
 
+    getMirrorPos() {
+      return {
+        x: this.width * 0.22,
+        y: this.height * 0.78
+      };
+    }
+
+    hitTestMirror(x, y) {
+      const m = this.getMirrorPos();
+      const dx = x - m.x;
+      const dy = y - (m.y - 26);
+      return dx * dx + dy * dy <= 34 * 34;
+    }
+
     hitTestLatch(x, y, state) {
       if (!state || !state.latches) return -1;
       for (let i = 0; i < state.latches.length; i++) {
@@ -115,6 +130,7 @@
       this.drawCables(ctx, state);
       this.drawReturnGondola(ctx, state);
       this.drawStations(ctx, state);
+      this.drawMirrorPanel(ctx, state);
       this.drawGondola(ctx, state);
       this.drawSparks(ctx, state);
       this.drawSnow(ctx, w, h, dt, state);
@@ -561,6 +577,85 @@
       ctx.beginPath();
       ctx.arc(0, 0, 2.5, 0, Math.PI * 2);
       ctx.fill();
+      ctx.restore();
+    }
+
+    drawMirrorPanel(ctx, state) {
+      if (!state.mirror) return;
+      const pos = this.getMirrorPos();
+      const mastTopY = pos.y - 28;
+      const m = state.mirror;
+
+      ctx.save();
+      // Heliostat support mast
+      ctx.strokeStyle = '#64748b';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(pos.x, pos.y + 18);
+      ctx.lineTo(pos.x, mastTopY);
+      ctx.stroke();
+
+      // Base pedestal
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(pos.x - 14, pos.y + 14, 28, 8);
+
+      // Reflected solar beam toward gondola when focused (45° or 90°)
+      if (m.heatEffect > 0 && !m.rotating) {
+        const gPos = this.getCablePoint(state.progress, state);
+        const beamGrad = ctx.createLinearGradient(pos.x, mastTopY, gPos.x, gPos.y);
+        beamGrad.addColorStop(0, `rgba(253, 224, 71, ${m.heatEffect > 8 ? 0.36 : 0.2})`);
+        beamGrad.addColorStop(1, 'rgba(253, 224, 71, 0)');
+        ctx.strokeStyle = beamGrad;
+        ctx.lineWidth = m.heatEffect > 8 ? 14 : 8;
+        ctx.beginPath();
+        ctx.moveTo(pos.x, mastTopY);
+        ctx.lineTo(gPos.x, gPos.y);
+        ctx.stroke();
+      }
+
+      // Rotating mirror panel (rotates smoothly in 45° steps)
+      ctx.save();
+      ctx.translate(pos.x, mastTopY);
+      ctx.rotate((m.angle * Math.PI) / 180);
+
+      // Backing frame
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(-22, -4, 44, 6);
+      // Reflective glass surface
+      ctx.fillStyle = m.heatEffect > 0 ? '#fef08a' : '#7dd3fc';
+      ctx.fillRect(-20, -7, 40, 3.5);
+      ctx.restore();
+
+      // Pivot hub
+      ctx.fillStyle = '#f59e0b';
+      ctx.beginPath();
+      ctx.arc(pos.x, mastTopY, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Hover ring & angle label
+      if (this.hoveredMirror) {
+        ctx.strokeStyle = 'rgba(245, 158, 11, 0.9)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(pos.x, mastTopY, 28, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      ctx.fillStyle = '#fde68a';
+      ctx.font = '800 10px "Cascadia Code", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(`MIRROR: ${Math.round(m.angle)}°`, pos.x, mastTopY - 26);
+
+      if (m.heatEffect !== 0) {
+        ctx.fillStyle = m.heatEffect > 0 ? '#fbbf24' : '#38bdf8';
+        ctx.font = '700 9px "Segoe UI", sans-serif';
+        ctx.fillText(
+          m.heatEffect > 0 ? `☀ +${m.heatEffect}°C/s` : `❄ ${m.heatEffect}°C/s`,
+          pos.x,
+          mastTopY - 38
+        );
+      }
+
       ctx.restore();
     }
 

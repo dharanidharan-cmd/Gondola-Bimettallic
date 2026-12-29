@@ -68,7 +68,8 @@
         cool: document.getElementById('ctrl-cool'),
         heat: document.getElementById('ctrl-heat'),
         power: document.getElementById('ctrl-power'),
-        latch: document.getElementById('ctrl-latch')
+        latch: document.getElementById('ctrl-latch'),
+        mirror: document.getElementById('ctrl-mirror')
       };
     }
 
@@ -153,8 +154,12 @@
           this.toggleHeatPower();
           return;
         }
-        if (e.code === 'KeyE' && this.mode === 'PLAYING') {
+        if (e.code === 'KeyE' && !e.repeat && this.mode === 'PLAYING') {
           this.sim.activateLatch(-1);
+          return;
+        }
+        if (e.code === 'KeyR' && !e.repeat && this.mode === 'PLAYING') {
+          this.sim.toggleMirror();
           return;
         }
         if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(e.key)) {
@@ -167,31 +172,45 @@
         this.keys.delete(e.code);
       });
 
-      // Canvas latch hover & click interaction
+      // Canvas latch & mirror hover / click interaction
       this.canvas.addEventListener('pointermove', (e) => {
         if (this.mode !== 'PLAYING') {
           this.renderer.hoveredLatch = -1;
+          this.renderer.hoveredMirror = false;
           this.canvas.style.cursor = 'default';
           return;
         }
         const rect = this.canvas.getBoundingClientRect();
-        const idx = this.renderer.hitTestLatch(e.clientX - rect.left, e.clientY - rect.top, this.sim.state);
+        const px = e.clientX - rect.left;
+        const py = e.clientY - rect.top;
+        const idx = this.renderer.hitTestLatch(px, py, this.sim.state);
+        const onMirror = this.renderer.hitTestMirror(px, py);
         this.renderer.hoveredLatch = idx;
-        this.canvas.style.cursor = idx >= 0 ? 'pointer' : 'default';
+        this.renderer.hoveredMirror = onMirror;
+        this.canvas.style.cursor = idx >= 0 || onMirror ? 'pointer' : 'default';
       });
 
       this.canvas.addEventListener('pointerdown', (e) => {
         if (this.mode !== 'PLAYING') return;
         const rect = this.canvas.getBoundingClientRect();
-        const idx = this.renderer.hitTestLatch(e.clientX - rect.left, e.clientY - rect.top, this.sim.state);
+        const px = e.clientX - rect.left;
+        const py = e.clientY - rect.top;
+        const idx = this.renderer.hitTestLatch(px, py, this.sim.state);
         if (idx >= 0) {
           this.sim.activateLatch(idx);
+          return;
+        }
+        if (this.renderer.hitTestMirror(px, py)) {
+          this.sim.toggleMirror();
         }
       });
 
       this.ctrlBtns.power.addEventListener('click', () => this.toggleHeatPower());
       this.ctrlBtns.latch.addEventListener('click', () => {
         if (this.mode === 'PLAYING') this.sim.activateLatch(-1);
+      });
+      this.ctrlBtns.mirror.addEventListener('click', () => {
+        if (this.mode === 'PLAYING') this.sim.toggleMirror();
       });
 
       // Touch / Mouse control deck buttons
@@ -361,6 +380,12 @@
           : stab > 25
           ? 'linear-gradient(90deg, #f59e0b, #fbbf24)'
           : 'linear-gradient(90deg, #ef4444, #f87171)';
+
+      // Mirror angle readout
+      if (s.mirror) {
+        this.ctrlBtns.mirror.textContent = `🪞 ${s.mirror.targetAngle}°`;
+        this.ctrlBtns.mirror.classList.toggle('active', s.mirror.heatEffect > 0);
+      }
 
       // Route progress
       this.hudProgressFill.style.width = `${Math.round(s.progress * 100)}%`;
