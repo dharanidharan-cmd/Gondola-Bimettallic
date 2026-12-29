@@ -94,6 +94,12 @@
         thermalInput: 0,
         heatPower: 1,
         braking: false,
+        powerups: {
+          windShield: { charges: level.id === 1 ? 1 : 2, timer: 0 },
+          stabilizer: { charges: level.id === 1 ? 1 : 2, timer: 0 },
+          cryoCool: { charges: level.id === 1 ? 1 : 2 }
+        },
+        precisionBonus: 0,
         sparks: [],
         particles: [],
         outcome: null
@@ -167,6 +173,53 @@
       return true;
     }
 
+    /**
+     * Power-up 1: Temporary Wind Shield (7s) — blocks crosswind sway & wind stability drain.
+     */
+    activateWindShield() {
+      const s = this.state;
+      if (!s || s.outcome) return false;
+      const ws = s.powerups.windShield;
+      if (ws.charges <= 0 || ws.timer > 0) return false;
+      ws.charges -= 1;
+      ws.timer = 7.0;
+      s.lanes.forEach((ln) => {
+        ln.swayVel *= 0.2;
+      });
+      this.sound.playLatchSnap(true);
+      return true;
+    }
+
+    /**
+     * Power-up 2: Thermal Stabilization (6s) — dampens thermal drift & pulls active strip toward target.
+     */
+    activateStabilizer() {
+      const s = this.state;
+      if (!s || s.outcome) return false;
+      const st = s.powerups.stabilizer;
+      if (st.charges <= 0 || st.timer > 0) return false;
+      st.charges -= 1;
+      st.timer = 6.0;
+      this.sound.playSwitch('mirror');
+      return true;
+    }
+
+    /**
+     * Power-up 3: Emergency Cooling — instant -14°C cryo purge on active thermal strip.
+     */
+    activateCryoCool() {
+      const s = this.state;
+      if (!s || s.outcome) return false;
+      const cc = s.powerups.cryoCool;
+      if (cc.charges <= 0) return false;
+      cc.charges -= 1;
+      const lane = this.getActiveLane();
+      lane.temperature = Math.max(MIN_TEMP, lane.temperature - 14);
+      this.spawnThermalParticles(lane, 'cool', 14);
+      this.sound.playSwitch('cool');
+      return true;
+    }
+
     activateLatch(latchIndex = -1) {
       const s = this.state;
       if (!s || s.outcome) return false;
@@ -211,6 +264,11 @@
         latch.feedbackTimer = 1.6;
         s.stability = Math.min(100, s.stability + 10);
         s.cableVibration = Math.max(0.2, s.cableVibration * 0.3);
+
+        // Precision adjustment bonus based on temperature & sway accuracy
+        const tempAccuracy = Math.max(0, 1 - Math.abs(lane.temperature - lane.targetTemp) / lane.tempTolerance);
+        const swayAccuracy = Math.max(0, 1 - Math.abs(lane.swayAngle) / 0.095);
+        s.precisionBonus += Math.round(120 + tempAccuracy * 180 + swayAccuracy * 100);
 
         this.spawnSparks(latch.pos, latch.yShift, '#34d399', 16);
         this.sound.playLatchSnap(true);
@@ -307,7 +365,14 @@
         if (s.switches[k] > 0) s.switches[k] = Math.max(0, s.switches[k] - dt);
       });
 
-      // 1. Crosswind gusts
+      if (s.powerups.windShield.timer > 0) {
+        s.powerups.windShield.timer = Math.max(0, s.powerups.windShield.timer - dt);
+      }
+      if (s.powerups.stabilizer.timer > 0) {
+        s.powerups.stabilizer.timer = Math.max(0, s.powerups.stabilizer.timer - dt);
+      }
+
+      // 1. Crosswind gusts (suppressed while Wind Shield is active)
       const mult = s.level.windMultiplier !== undefined ? s.level.windMultiplier : 1;
       const gustWave = Math.sin(s.elapsed * 0.92);
       s.windDirection = gustWave >= 0 ? 1 : -1;
@@ -315,7 +380,8 @@
       for (const z of s.level.zones) {
         if (z.type === 'wind') windZoneBonus += z.intensity * 0.45;
       }
-      s.activeWind = (0.12 + Math.abs(gustWave) * 0.45 + windZoneBonus) * mult;
+      const rawWind = (0.12 + Math.abs(gustWave) * 0.45 + windZoneBonus) * mult;
+      s.activeWind = s.powerups.windShield.timer > 0 ? rawWind * 0.12 : rawWind;
 
       // 2. Smooth 45-deg mirror rotations & solar-thermal coupling
       let anyMirrorRotating = false;
@@ -367,8 +433,11 @@
         const mirrorHeat = laneMirrorHeat[idx] || 0;
         const playerHeat = idx === s.activeLaneIndex ? s.thermalInput * (14 * s.heatPower) : 0;
         const ambientPull = (lane.ambientTemp - lane.temperature) * 0.16;
+        const stabilizerActive = s.powerups.stabilizer.timer > 0;
+        const driftScale = stabilizerActive ? 0.25 : 1.0;
+        const stabPull = stabilizerActive && idx === s.activeLaneIndex ? (lane.targetTemp - lane.temperature) * 1.1 : 0;
 
-        lane.temperature += (ambientPull + mirrorHeat + playerHeat) * dt;
+        lane.temperature += ((ambientPull + mirrorHeat) * driftScale + playerHeat + stabPull) * dt;
         lane.temperature = Math.max(MIN_TEMP, Math.min(MAX_TEMP, lane.temperature));
 
         const targetPhysAngle = TramwaySimulation.tempToAngle(lane.temperature);

@@ -15,6 +15,7 @@
       this.dpr = 1;
       this.hoveredLatch = -1;
       this.hoveredMirror = -1;
+      this.showEffects = true;
       this.snowflakes = Array.from({ length: 95 }, () => ({
         x: Math.random(),
         y: Math.random(),
@@ -146,8 +147,10 @@
       });
 
       this.drawSparks(ctx, state);
-      this.drawThermalParticles(ctx, state);
-      this.drawSnow(ctx, w, h, dt, state);
+      if (this.showEffects) {
+        this.drawThermalParticles(ctx, state);
+        this.drawSnow(ctx, w, h, dt, state);
+      }
 
       if (showInspector) {
         this.drawBimetallicInspector(ctx, state);
@@ -684,6 +687,14 @@
         ctx.font = '800 9px "Segoe UI", sans-serif';
         ctx.textAlign = 'center';
         ctx.fillText(`L${lane.id}`, 0, 62);
+      }
+
+      if (state.powerups && state.powerups.windShield.timer > 0) {
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.72)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 32, 30, 0, Math.PI * 2);
+        ctx.stroke();
       }
 
       ctx.restore();

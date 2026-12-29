@@ -102,6 +102,15 @@
       </div>
 
       <div class="deck-group">
+        <span class="deck-title">POWER-UPS [Z / X / C]</span>
+        <div class="deck-buttons">
+          <button id="ctrl-shield" class="ctrl-btn cool" title="Temporary Wind Shield (Z)">🛡 2</button>
+          <button id="ctrl-stab" class="ctrl-btn" title="Thermal Stabilization (X)">⚖ 2</button>
+          <button id="ctrl-cryo" class="ctrl-btn cool" title="Emergency Cooling -14°C (C)">❄ 2</button>
+        </div>
+      </div>
+
+      <div class="deck-group">
         <span class="deck-title">PROGRESS</span>
         <div class="progress-wrap">
           <div id="hud-progress-fill" class="progress-fill" style="width: 0%"></div>
@@ -123,6 +132,10 @@
           <button id="btn-continue" class="btn btn-secondary hidden">⏩ CONTINUE</button>
           <button id="btn-levels" class="btn btn-secondary">⛰ LEVEL SELECTION</button>
           <button id="btn-instructions" class="btn btn-secondary">📘 INSTRUCTIONS</button>
+          <div class="menu-subrow">
+            <button id="btn-settings" class="btn btn-secondary">⚙ SETTINGS</button>
+            <button id="btn-credits" class="btn btn-secondary">★ CREDITS</button>
+          </div>
         </div>
 
         <div class="menu-footer">
@@ -145,20 +158,20 @@
           <img src="assets/bimetallic-diagram.svg" alt="Bimetallic Latch Thermal Diagram" class="manual-diagram" />
           <div class="manual-grid">
             <div class="manual-item">
-              <h3>1. Thermal Management</h3>
-              <p>Keep temperature between <strong>-10°C and +45°C</strong>. Use <strong>W / ↑</strong> to heat in frost pockets and <strong>S / ↓</strong> to cool in geothermal glare zones.</p>
+              <h3>1. Thermal Bending &amp; Thresholds</h3>
+              <p>Steel and brass expand differently, bending the strip with temperature. Hit the exact <strong>Target Temp &amp; Angle</strong> using <strong>W/S</strong> switches to close the circuit.</p>
             </div>
             <div class="manual-item">
-              <h3>2. Drive &amp; Pylons</h3>
-              <p>Use <strong>D / →</strong> to climb and <strong>A / ←</strong> to slow or reverse. Slow down when crossing steel pylons or during wind gusts to protect <strong>Cable Stability</strong>.</p>
+              <h3>2. 45° Mirror Panels</h3>
+              <p>Press <strong>R / T</strong> or click mirrors to rotate them in <strong>45° steps</strong>, directing solar heat or shade onto specific cable lanes.</p>
             </div>
             <div class="manual-item">
-              <h3>3. Emergency Brake</h3>
-              <p>Hold <strong>Space</strong> to clamp the cable brake if your bimetallic latch slips on a steep span.</p>
+              <h3>3. Crosswinds &amp; Circuit Latches</h3>
+              <p>Strong winds sway gondolas and misalign latches. Use <strong>Space</strong> to steady, then press <strong>E</strong> or click the pylon latch (sequential in Level 3).</p>
             </div>
             <div class="manual-item">
-              <h3>4. Win Condition</h3>
-              <p>Reach the <strong>Summit Station</strong> before the storm timer hits zero with Cable Stability above 0%.</p>
+              <h3>4. Strategic Power-Ups</h3>
+              <p><strong>Z</strong>: Wind Shield · <strong>X</strong>: Thermal Stabilizer · <strong>C</strong>: Emergency Cryo Purge. Accurate latches &amp; fast clears earn bonus points!</p>
             </div>
           </div>
         </div>
@@ -177,6 +190,54 @@
         </div>
         <div id="level-grid" class="level-grid">
           <!-- Populated dynamically by game.js -->
+        </div>
+      </div>
+    </section>
+
+    <!-- Settings Modal -->
+    <section id="settings-screen" class="overlay-screen hidden" aria-modal="true" role="dialog">
+      <div class="modal-panel" style="max-width: 460px;">
+        <div class="modal-header">
+          <h2>SYSTEM SETTINGS</h2>
+          <button id="btn-close-settings" class="close-btn" aria-label="Close Settings">✕</button>
+        </div>
+        <div class="modal-body settings-body">
+          <div class="setting-row">
+            <span>Master Volume</span>
+            <input id="settings-volume" class="volume-slider" type="range" min="0" max="100" value="70" style="width: 140px;" />
+          </div>
+          <div class="setting-row">
+            <span>Audio Mute</span>
+            <button id="settings-mute" class="btn btn-secondary" style="padding: 8px 14px;">SOUND: ON</button>
+          </div>
+          <div class="setting-row">
+            <span>Weather &amp; Thermal Particles</span>
+            <button id="settings-effects" class="btn btn-secondary" style="padding: 8px 14px;">EFFECTS: ON</button>
+          </div>
+          <div class="setting-row">
+            <span>Saved Campaign Progress</span>
+            <button id="settings-reset" class="btn btn-ghost" style="padding: 8px 14px; color: #f87171;">RESET DATA</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Credits Modal -->
+    <section id="credits-screen" class="overlay-screen hidden" aria-modal="true" role="dialog">
+      <div class="modal-panel" style="max-width: 460px; text-align: center;">
+        <div class="modal-header">
+          <h2>CREDITS</h2>
+          <button id="btn-close-credits" class="close-btn" aria-label="Close Credits">✕</button>
+        </div>
+        <div class="modal-body">
+          <div class="brand-badge">GONDOLA BIMETALLIC</div>
+          <p class="manual-intro" style="margin-bottom: 10px;">
+            An alpine thermal-engineering strategy game built with <strong>HTML5 Canvas</strong>, <strong>Web Audio API</strong>, and modular vanilla JavaScript.
+          </p>
+          <p style="font-size: 13px; color: var(--text-muted); line-height: 1.6;">
+            Physics &amp; Bimetallic Simulation · Custom 2D Renderer<br />
+            Procedural Alpine Soundscape · Zero External Frameworks
+          </p>
         </div>
       </div>
     </section>

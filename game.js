@@ -35,6 +35,8 @@
       this.mainMenu = document.getElementById('main-menu');
       this.instructionsScreen = document.getElementById('instructions-screen');
       this.levelScreen = document.getElementById('level-screen');
+      this.settingsScreen = document.getElementById('settings-screen');
+      this.creditsScreen = document.getElementById('credits-screen');
       this.resultScreen = document.getElementById('result-screen');
 
       this.hudLevel = document.getElementById('hud-level');
@@ -55,6 +57,10 @@
       this.btnRestart = document.getElementById('btn-restart');
       this.btnPause = document.getElementById('btn-pause');
       this.hudVolume = document.getElementById('hud-volume');
+      this.settingsVolume = document.getElementById('settings-volume');
+      this.settingsMute = document.getElementById('settings-mute');
+      this.settingsEffects = document.getElementById('settings-effects');
+      this.settingsReset = document.getElementById('settings-reset');
       this.btnContinue = document.getElementById('btn-continue');
 
       this.resultBadge = document.getElementById('result-badge');
@@ -76,7 +82,10 @@
         latch: document.getElementById('ctrl-latch'),
         mirror: document.getElementById('ctrl-mirror'),
         mirror2: document.getElementById('ctrl-mirror2'),
-        lane: document.getElementById('ctrl-lane')
+        lane: document.getElementById('ctrl-lane'),
+        shield: document.getElementById('ctrl-shield'),
+        stab: document.getElementById('ctrl-stab'),
+        cryo: document.getElementById('ctrl-cryo')
       };
     }
 
@@ -124,6 +133,63 @@
         this.sound.playClick();
         this.levelScreen.classList.add('hidden');
         this.mainMenu.classList.remove('hidden');
+      });
+
+      document.getElementById('btn-settings').addEventListener('click', () => {
+        this.sound.playClick();
+        this.mainMenu.classList.add('hidden');
+        this.settingsScreen.classList.remove('hidden');
+      });
+
+      document.getElementById('btn-close-settings').addEventListener('click', () => {
+        this.sound.playClick();
+        this.settingsScreen.classList.add('hidden');
+        this.mainMenu.classList.remove('hidden');
+      });
+
+      document.getElementById('btn-credits').addEventListener('click', () => {
+        this.sound.playClick();
+        this.mainMenu.classList.add('hidden');
+        this.creditsScreen.classList.remove('hidden');
+      });
+
+      document.getElementById('btn-close-credits').addEventListener('click', () => {
+        this.sound.playClick();
+        this.creditsScreen.classList.add('hidden');
+        this.mainMenu.classList.remove('hidden');
+      });
+
+      // Settings controls
+      this.settingsVolume.addEventListener('input', (e) => {
+        this.sound.init();
+        const v = Number(e.target.value);
+        this.hudVolume.value = String(v);
+        this.sound.setVolume(v / 100);
+      });
+
+      this.settingsMute.addEventListener('click', () => {
+        this.sound.init();
+        const muted = this.sound.toggleMute();
+        this.btnMute.textContent = muted ? '🔇' : '🔊';
+        this.settingsMute.textContent = muted ? 'SOUND: OFF' : 'SOUND: ON';
+      });
+
+      this.settingsEffects.addEventListener('click', () => {
+        this.sound.playClick();
+        this.renderer.showEffects = !this.renderer.showEffects;
+        this.settingsEffects.textContent = this.renderer.showEffects ? 'EFFECTS: ON' : 'EFFECTS: OFF';
+      });
+
+      this.settingsReset.addEventListener('click', () => {
+        this.sound.playClick();
+        this.progressData = { unlockedLevel: 1, stars: {}, bestScores: {} };
+        try {
+          global.localStorage.removeItem(STORAGE_KEY);
+        } catch {
+          // Ignore
+        }
+        this.updateContinueButton();
+        this.buildLevelGrid();
       });
 
       // HUD buttons & audio unlock
@@ -206,6 +272,15 @@
         if ((e.code === 'KeyS' || e.code === 'ArrowDown') && !e.repeat && this.mode === 'PLAYING') {
           this.sim.triggerCoolSwitch();
         }
+        if (e.code === 'KeyZ' && !e.repeat && this.mode === 'PLAYING') {
+          this.sim.activateWindShield();
+        }
+        if (e.code === 'KeyX' && !e.repeat && this.mode === 'PLAYING') {
+          this.sim.activateStabilizer();
+        }
+        if (e.code === 'KeyC' && !e.repeat && this.mode === 'PLAYING') {
+          this.sim.activateCryoCool();
+        }
         if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(e.key)) {
           if (this.mode === 'PLAYING') e.preventDefault();
         }
@@ -262,6 +337,15 @@
       });
       this.ctrlBtns.lane.addEventListener('click', () => {
         if (this.mode === 'PLAYING') this.sim.cycleLane();
+      });
+      this.ctrlBtns.shield.addEventListener('click', () => {
+        if (this.mode === 'PLAYING') this.sim.activateWindShield();
+      });
+      this.ctrlBtns.stab.addEventListener('click', () => {
+        if (this.mode === 'PLAYING') this.sim.activateStabilizer();
+      });
+      this.ctrlBtns.cryo.addEventListener('click', () => {
+        if (this.mode === 'PLAYING') this.sim.activateCryoCool();
       });
 
       // Touch / Mouse control deck buttons
@@ -502,6 +586,22 @@
         this.ctrlBtns.lane.textContent = `LANE ${s.activeLaneIndex + 1}`;
       }
 
+      if (s.powerups) {
+        const ws = s.powerups.windShield;
+        const st = s.powerups.stabilizer;
+        const cc = s.powerups.cryoCool;
+        this.ctrlBtns.shield.textContent = ws.timer > 0 ? `🛡 ${ws.timer.toFixed(0)}s` : `🛡 ${ws.charges}`;
+        this.ctrlBtns.shield.classList.toggle('active', ws.timer > 0);
+        this.ctrlBtns.shield.classList.toggle('cooldown', ws.charges <= 0 && ws.timer <= 0);
+
+        this.ctrlBtns.stab.textContent = st.timer > 0 ? `⚖ ${st.timer.toFixed(0)}s` : `⚖ ${st.charges}`;
+        this.ctrlBtns.stab.classList.toggle('active', st.timer > 0);
+        this.ctrlBtns.stab.classList.toggle('cooldown', st.charges <= 0 && st.timer <= 0);
+
+        this.ctrlBtns.cryo.textContent = `❄ ${cc.charges}`;
+        this.ctrlBtns.cryo.classList.toggle('cooldown', cc.charges <= 0);
+      }
+
       // Route progress
       this.hudProgressFill.style.width = `${Math.round(lane.progress * 100)}%`;
     }
@@ -516,7 +616,7 @@
 
       if (s.outcome === 'WIN') {
         const stars = s.stability >= 80 && s.timeRemaining >= 20 ? 3 : s.stability >= 50 ? 2 : 1;
-        const score = Math.round(s.stability * 10 + s.timeRemaining * 15 + activated * 250);
+        const score = Math.round(s.stability * 10 + s.timeRemaining * 18 + activated * 250 + (s.precisionBonus || 0));
         this.saveProgress(s.level.id, stars, score);
 
         const isFinal = this.currentLevelIndex === LEVELS.length - 1;
@@ -562,7 +662,7 @@
         </div>
         <div class="stat-box">
           <div class="stat-lbl">LEVEL SCORE</div>
-          <div class="stat-val">${s.outcome === 'WIN' ? Math.round(s.stability * 10 + s.timeRemaining * 15 + activated * 250) : 0}</div>
+          <div class="stat-val">${s.outcome === 'WIN' ? Math.round(s.stability * 10 + s.timeRemaining * 18 + activated * 250 + (s.precisionBonus || 0)) : 0}</div>
         </div>
       `;
 
