@@ -3,8 +3,8 @@
 
   /**
    * Responsive HTML5 Canvas 2D renderer for the alpine tramway environment,
-   * industrial stations, interactive pylon sheaves, animated cables,
-   * swinging gondolas, and live bimetallic thermal strip cutaway.
+   * industrial stations, interactive circuit latches with gears & connecting rods,
+   * animated cables, crosswind indicators, and live bimetallic strip cutaway.
    */
   class TramwayRenderer {
     constructor(canvas) {
@@ -13,13 +13,19 @@
       this.width = 1280;
       this.height = 720;
       this.dpr = 1;
-      this.hoveredSheave = -1;
+      this.hoveredLatch = -1;
       this.snowflakes = Array.from({ length: 95 }, () => ({
         x: Math.random(),
         y: Math.random(),
         r: 1 + Math.random() * 2.2,
         speed: 0.04 + Math.random() * 0.09,
         drift: (Math.random() - 0.5) * 0.03
+      }));
+      this.windStreaks = Array.from({ length: 18 }, () => ({
+        x: Math.random(),
+        y: 0.16 + Math.random() * 0.65,
+        len: 35 + Math.random() * 55,
+        speed: 0.25 + Math.random() * 0.35
       }));
       this.clouds = Array.from({ length: 5 }, (_, i) => ({
         x: i * 0.24,
@@ -81,13 +87,13 @@
       return Math.atan2(p2.y - p1.y, p2.x - p1.x);
     }
 
-    hitTestSheave(x, y, state) {
-      if (!state || !state.sheaves) return -1;
-      for (let i = 0; i < state.sheaves.length; i++) {
-        const anchor = this.getCablePoint(state.sheaves[i].pos, state);
+    hitTestLatch(x, y, state) {
+      if (!state || !state.latches) return -1;
+      for (let i = 0; i < state.latches.length; i++) {
+        const anchor = this.getCablePoint(state.latches[i].pos, state);
         const dx = x - anchor.x;
-        const dy = y - (anchor.baseY + 4);
-        if (dx * dx + dy * dy <= 28 * 28) {
+        const dy = y - (anchor.baseY + 8);
+        if (dx * dx + dy * dy <= 32 * 32) {
           return i;
         }
       }
@@ -104,6 +110,7 @@
       this.drawSky(ctx, w, h, dt, state);
       this.drawMountains(ctx, w, h);
       this.drawThermalZones(ctx, state);
+      this.drawWindStreaks(ctx, w, h, dt, state);
       this.drawPylons(ctx, state);
       this.drawCables(ctx, state);
       this.drawReturnGondola(ctx, state);
@@ -114,6 +121,7 @@
 
       if (showInspector) {
         this.drawBimetallicInspector(ctx, state);
+        this.drawWindIndicator(ctx, w, state);
       }
     }
 
@@ -137,7 +145,6 @@
       ctx.arc(sunX, sunY, 190, 0, Math.PI * 2);
       ctx.fill();
 
-      // Drifting alpine mist clouds
       ctx.save();
       this.clouds.forEach((c) => {
         c.x = (c.x + c.speed * dt) % 1.25;
@@ -155,7 +162,6 @@
     }
 
     drawMountains(ctx, w, h) {
-      // Far mountain range
       ctx.fillStyle = '#14263f';
       ctx.beginPath();
       ctx.moveTo(0, h);
@@ -168,7 +174,6 @@
       ctx.closePath();
       ctx.fill();
 
-      // Sunlit ridge facets & snow caps
       [
         [0.14, 0.36, 0.06],
         [0.44, 0.24, 0.08],
@@ -185,7 +190,6 @@
         ctx.fill();
       });
 
-      // Midground snowy ridge
       ctx.fillStyle = '#1b324e';
       ctx.beginPath();
       ctx.moveTo(0, h);
@@ -198,7 +202,6 @@
       ctx.closePath();
       ctx.fill();
 
-      // Foreground terrain slope under the tramway
       const slopeGrad = ctx.createLinearGradient(0, h * 0.35, 0, h);
       slopeGrad.addColorStop(0, '#e2e8f0');
       slopeGrad.addColorStop(0.32, '#94a3b8');
@@ -213,7 +216,6 @@
       ctx.closePath();
       ctx.fill();
 
-      // Snow-dusted pine silhouettes along the slope
       for (let i = 0; i < 20; i++) {
         const tx = w * (0.04 + i * 0.048);
         const ty = h * (0.85 - i * 0.021);
@@ -272,16 +274,64 @@
       });
     }
 
+    drawWindStreaks(ctx, w, h, dt, state) {
+      const intensity = state.activeWind || 0.2;
+      ctx.save();
+      ctx.strokeStyle = `rgba(186, 230, 253, ${Math.min(0.45, intensity * 0.28)})`;
+      ctx.lineWidth = 1.5;
+      this.windStreaks.forEach((ws) => {
+        ws.x += state.windDirection * ws.speed * (0.6 + intensity) * dt;
+        if (ws.x > 1.1) ws.x = -0.1;
+        if (ws.x < -0.1) ws.x = 1.1;
+
+        const x1 = ws.x * w;
+        const y1 = ws.y * h;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x1 + state.windDirection * ws.len * Math.min(1.4, intensity), y1 + 4);
+        ctx.stroke();
+      });
+      ctx.restore();
+    }
+
+    drawGear(ctx, cx, cy, r, teeth, angle, color) {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(angle);
+      ctx.fillStyle = color;
+      ctx.strokeStyle = '#e2e8f0';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let i = 0; i < teeth * 2; i++) {
+        const a = (i * Math.PI) / teeth;
+        const rad = i % 2 === 0 ? r : r - 2.5;
+        const px = Math.cos(a) * rad;
+        const py = Math.sin(a) * rad;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#0f172a';
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.35, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
     drawPylons(ctx, state) {
-      const sheaves = state.sheaves || [];
-      sheaves.forEach((sh, idx) => {
-        const anchor = this.getCablePoint(sh.pos, state);
+      const latches = state.latches || [];
+      latches.forEach((l, idx) => {
+        const anchor = this.getCablePoint(l.pos, state);
         const baseY = Math.min(this.height * 0.92, anchor.baseY + 135);
-        const isHovered = this.hoveredSheave === idx;
-        const sheaveAngle = state.wheelAngle + sh.spinBoost * (sh.boostTimer > 0 ? 1 : 0);
+        const isHovered = this.hoveredLatch === idx;
+        const inRange = Math.abs(state.progress - l.pos) <= 0.14;
+        const sheaveAngle = state.wheelAngle + l.spinBoost * (l.boostTimer > 0 ? 1 : 0);
 
         ctx.save();
-        // Steel lattice tower legs
+        // Lattice tower legs
         ctx.strokeStyle = '#64748b';
         ctx.lineWidth = 3;
         ctx.beginPath();
@@ -308,26 +358,68 @@
           ctx.stroke();
         }
 
-        // Top cross-arm & interactive sheave wheels
+        // Mechanical gear & connecting rod linked to sheave
+        const gearX = anchor.x;
+        const gearY = anchor.baseY + 22;
+        this.drawGear(ctx, gearX, gearY, 8.5, 8, state.gearAngle, l.activated ? '#10b981' : '#64748b');
+
+        // Articulated connecting rod from gear crank to upper sheave arm
+        const crankX = gearX + Math.cos(state.gearAngle) * 5;
+        const crankY = gearY + Math.sin(state.gearAngle) * 5;
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(crankX, crankY);
+        ctx.lineTo(anchor.x + 11, anchor.baseY + 4);
+        ctx.stroke();
+
+        // Top cross-arm & rotating sheave wheels
         ctx.fillStyle = '#334155';
         ctx.fillRect(anchor.x - 18, anchor.baseY + 4, 36, 7);
         this.drawWheel(ctx, anchor.x - 11, anchor.baseY + 4, 6.5, sheaveAngle, '#f59e0b');
         this.drawWheel(ctx, anchor.x + 11, anchor.baseY + 4, 6.5, sheaveAngle, '#f59e0b');
 
-        // Interactive sheave highlight / cooldown ring
-        if (isHovered || sh.cooldown > 0) {
+        // Circuit latch status ring & visual feedback
+        if (l.activated) {
           ctx.beginPath();
-          ctx.arc(anchor.x, anchor.baseY + 4, 22, 0, Math.PI * 2);
-          ctx.strokeStyle = sh.cooldown > 0 ? 'rgba(56, 189, 248, 0.4)' : 'rgba(245, 158, 11, 0.9)';
-          ctx.lineWidth = 2;
+          ctx.arc(anchor.x, anchor.baseY + 8, 22, 0, Math.PI * 2);
+          ctx.strokeStyle = 'rgba(16, 185, 129, 0.85)';
+          ctx.lineWidth = 2.2;
           ctx.stroke();
-        }
-        if (isHovered && sh.cooldown <= 0) {
-          ctx.fillStyle = '#fde68a';
+        } else if (inRange || isHovered) {
+          ctx.beginPath();
+          ctx.arc(anchor.x, anchor.baseY + 8, 24, 0, Math.PI * 2);
+          ctx.strokeStyle =
+            state.latchStatus === 'LOCKED' && state.mechanismAligned
+              ? 'rgba(52, 211, 153, 0.95)'
+              : 'rgba(245, 158, 11, 0.9)';
+          ctx.lineWidth = 2.2;
+          ctx.stroke();
+
+          ctx.fillStyle =
+            state.latchStatus === 'LOCKED' && state.mechanismAligned ? '#34d399' : '#fde68a';
           ctx.font = '800 10px "Segoe UI", sans-serif';
           ctx.textAlign = 'center';
-          ctx.fillText('CLICK: TUNE SHEAVE', anchor.x, anchor.baseY - 22);
+          ctx.fillText(
+            state.latchStatus === 'LOCKED' && state.mechanismAligned
+              ? 'LATCH READY [E / CLICK]'
+              : 'ALIGN TEMP & SWAY',
+            anchor.x,
+            anchor.baseY - 22
+          );
         }
+
+        if (l.feedback) {
+          ctx.font = '800 11px "Segoe UI", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillStyle = l.feedback === 'SUCCESS' ? '#34d399' : '#f87171';
+          ctx.fillText(
+            l.feedback === 'SUCCESS' ? '✓ LATCH ENGAGED' : '✕ MISALIGNED',
+            anchor.x,
+            anchor.baseY - 36
+          );
+        }
+
         ctx.restore();
       });
     }
@@ -335,7 +427,6 @@
     drawCables(ctx, state) {
       const segments = 90;
 
-      // Upper track cable
       ctx.save();
       ctx.strokeStyle = '#cbd5e1';
       ctx.lineWidth = 2.6;
@@ -348,7 +439,6 @@
       }
       ctx.stroke();
 
-      // Lower return haul cable
       ctx.strokeStyle = '#64748b';
       ctx.lineWidth = 1.8;
       ctx.beginPath();
@@ -360,7 +450,6 @@
       }
       ctx.stroke();
 
-      // Animated haul cable markers moving along upper & lower lines
       const markerCount = 16;
       for (let i = 0; i < markerCount; i++) {
         const tUpper = (i / markerCount + state.cablePhase) % 1;
@@ -370,7 +459,7 @@
         ctx.arc(pu.x, pu.y, 2.2, 0, Math.PI * 2);
         ctx.fill();
 
-        const tLower = (1 - ((i / markerCount + state.cablePhase) % 1));
+        const tLower = 1 - ((i / markerCount + state.cablePhase) % 1);
         const pl = this.getCablePoint(tLower, state);
         ctx.fillStyle = '#94a3b8';
         ctx.beginPath();
@@ -414,11 +503,11 @@
       const startPt = this.getCablePoint(0, state);
       const endPt = this.getCablePoint(1, state);
 
-      this.drawStationTerminal(ctx, startPt.x, startPt.y, 'VALLEY', state.wheelAngle, false);
-      this.drawStationTerminal(ctx, endPt.x, endPt.y, 'SUMMIT', state.wheelAngle, true);
+      this.drawStationTerminal(ctx, startPt.x, startPt.y, 'VALLEY', state.wheelAngle, state.gearAngle, false);
+      this.drawStationTerminal(ctx, endPt.x, endPt.y, 'SUMMIT', state.wheelAngle, state.gearAngle, true);
     }
 
-    drawStationTerminal(ctx, x, y, label, wheelAngle, isSummit) {
+    drawStationTerminal(ctx, x, y, label, wheelAngle, gearAngle, isSummit) {
       ctx.save();
       ctx.fillStyle = '#1e293b';
       ctx.strokeStyle = isSummit ? '#f59e0b' : '#64748b';
@@ -428,19 +517,15 @@
       ctx.fill();
       ctx.stroke();
 
-      // Control room illuminated window
       ctx.fillStyle = 'rgba(56, 189, 248, 0.35)';
       ctx.fillRect(x - 28, y + 24, 18, 10);
 
-      // Support pillar
       ctx.fillStyle = '#0f172a';
       ctx.fillRect(x - 24, y + 42, 48, 34);
 
-      // Industrial bullwheel & drive gear
       this.drawWheel(ctx, x + 4, y + 4, 17, wheelAngle, '#f59e0b');
-      this.drawWheel(ctx, x + (isSummit ? -18 : 20), y + 24, 8.5, -wheelAngle * 1.8, '#94a3b8');
+      this.drawGear(ctx, x + (isSummit ? -18 : 20), y + 24, 8.5, 8, -gearAngle, '#94a3b8');
 
-      // Status beacon
       ctx.fillStyle = isSummit ? '#10b981' : '#f59e0b';
       ctx.beginPath();
       ctx.arc(x - 28, y - 10, 3, 0, Math.PI * 2);
@@ -558,7 +643,7 @@
       state.sparks.forEach((sp) => {
         const anchor = this.getCablePoint(sp.tPos, state);
         ctx.globalAlpha = Math.max(0, sp.life / sp.maxLife);
-        ctx.fillStyle = '#fde047';
+        ctx.fillStyle = sp.color || '#fde047';
         ctx.beginPath();
         ctx.arc(anchor.x + sp.xOff, anchor.baseY + sp.yOff, 2.2, 0, Math.PI * 2);
         ctx.fill();
@@ -567,18 +652,16 @@
     }
 
     /**
-     * Renders the live Bimetallic Thermal Strip & Circuit Latch cutaway
-     * directly on the Canvas so players see both bonded metal layers bend
-     * and trigger the circuit latch at the exact target angle & heat threshold.
+     * Renders the live Bimetallic Thermal Strip, Connecting Rod, Gear & Circuit Latch cutaway.
      */
     drawBimetallicInspector(ctx, state) {
-      const boxW = 248;
-      const boxH = 114;
+      const boxW = 264;
+      const boxH = 124;
       const x = 18;
       const y = 92;
 
       ctx.save();
-      ctx.fillStyle = 'rgba(11, 19, 34, 0.86)';
+      ctx.fillStyle = 'rgba(11, 19, 34, 0.88)';
       ctx.strokeStyle = state.circuitClosed ? 'rgba(16, 185, 129, 0.55)' : 'rgba(239, 68, 68, 0.7)';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
@@ -588,16 +671,14 @@
 
       ctx.fillStyle = '#94a3b8';
       ctx.font = '800 10px "Segoe UI", sans-serif';
-      ctx.fillText('BIMETALLIC STRIP & CIRCUIT LATCH', x + 12, y + 17);
+      ctx.fillText('BIMETALLIC STRIP & GEAR LATCH', x + 12, y + 17);
 
-      // Anchor block on left
-      const anchorX = x + 28;
+      const anchorX = x + 26;
       const anchorY = y + 58;
       ctx.fillStyle = '#475569';
       ctx.fillRect(anchorX - 10, anchorY - 12, 12, 24);
 
-      // Target angle contact bracket on right
-      const stripLen = 116;
+      const stripLen = 104;
       const targetRad = (state.targetAngle * Math.PI) / 180;
       const targetTipX = anchorX + Math.cos(targetRad) * stripLen;
       const targetTipY = anchorY + Math.sin(targetRad) * stripLen;
@@ -608,14 +689,12 @@
       ctx.arc(targetTipX + 6, targetTipY, 7, 0, Math.PI * 2);
       ctx.stroke();
 
-      // Two bonded metal layers curving smoothly by bendingAngle
       const rad = (state.bendingAngle * Math.PI) / 180;
       const tipX = anchorX + Math.cos(rad) * stripLen;
       const tipY = anchorY + Math.sin(rad) * stripLen;
       const ctrlX = anchorX + stripLen * 0.5;
       const ctrlY = anchorY + Math.sin(rad) * stripLen * 0.28;
 
-      // Layer 1: Steel / Invar (top)
       ctx.strokeStyle = '#94a3b8';
       ctx.lineWidth = 4.5;
       ctx.lineCap = 'round';
@@ -624,7 +703,6 @@
       ctx.quadraticCurveTo(ctrlX, ctrlY - 2.5, tipX, tipY - 2.5);
       ctx.stroke();
 
-      // Layer 2: Brass / Copper (bottom)
       ctx.strokeStyle = '#f59e0b';
       ctx.lineWidth = 4.5;
       ctx.beginPath();
@@ -632,37 +710,71 @@
       ctx.quadraticCurveTo(ctrlX, ctrlY + 2.5, tipX, tipY + 2.5);
       ctx.stroke();
 
-      // Circuit contact spark when closed
-      if (state.circuitClosed) {
-        ctx.fillStyle = '#34d399';
-        ctx.beginPath();
-        ctx.arc(tipX, tipY, 4.5, 0, Math.PI * 2);
-        ctx.fill();
-      } else {
-        ctx.fillStyle = '#ef4444';
-        ctx.beginPath();
-        ctx.arc(tipX, tipY, 3.5, 0, Math.PI * 2);
-        ctx.fill();
-      }
+      // Connecting rod from strip tip to driven mechanical gear
+      const gearX = x + 216;
+      const gearY = y + 60;
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(tipX, tipY);
+      ctx.lineTo(gearX, gearY);
+      ctx.stroke();
 
-      // Live angle & circuit telemetry
+      this.drawGear(ctx, gearX, gearY, 13, 10, state.gearAngle, state.circuitClosed ? '#10b981' : '#ef4444');
+
+      ctx.fillStyle = state.circuitClosed ? '#34d399' : '#ef4444';
+      ctx.beginPath();
+      ctx.arc(tipX, tipY, 4, 0, Math.PI * 2);
+      ctx.fill();
+
       ctx.fillStyle = '#e2e8f0';
       ctx.font = '700 10px "Cascadia Code", monospace';
       ctx.fillText(
         `ANGLE: ${state.bendingAngle >= 0 ? '+' : ''}${state.bendingAngle.toFixed(1)}°  TGT: ${state.targetAngle >= 0 ? '+' : ''}${state.targetAngle.toFixed(1)}°`,
         x + 12,
-        y + 98
+        y + 108
       );
       ctx.fillStyle = state.circuitClosed ? '#34d399' : '#f87171';
-      ctx.fillText(state.circuitClosed ? 'CIRCUIT: CLOSED' : 'CIRCUIT: OPEN', x + 160, y + 17);
+      ctx.fillText(state.circuitClosed ? 'CLOSED' : 'OPEN', x + 206, y + 17);
 
+      ctx.restore();
+    }
+
+    drawWindIndicator(ctx, w, state) {
+      const boxW = 190;
+      const boxH = 56;
+      const x = w - boxW - 18;
+      const y = 92;
+
+      ctx.save();
+      ctx.fillStyle = 'rgba(11, 19, 34, 0.86)';
+      ctx.strokeStyle = state.mechanismAligned ? 'rgba(56, 189, 248, 0.45)' : 'rgba(245, 158, 11, 0.85)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(x, y, boxW, boxH, 10);
+      ctx.fill();
+      ctx.stroke();
+
+      const kmh = Math.round(state.activeWind * 42);
+      const arrow = state.windDirection > 0 ? '→' : '←';
+      ctx.fillStyle = '#7dd3fc';
+      ctx.font = '800 11px "Segoe UI", sans-serif';
+      ctx.fillText(`CROSSWIND: ${arrow} ${kmh} km/h`, x + 12, y + 22);
+
+      ctx.fillStyle = state.mechanismAligned ? '#34d399' : '#fbbf24';
+      ctx.font = '700 10px "Cascadia Code", monospace';
+      ctx.fillText(
+        state.mechanismAligned ? 'ALIGNMENT: STEADY' : 'ALIGNMENT: SWAYING!',
+        x + 12,
+        y + 42
+      );
       ctx.restore();
     }
 
     drawSnow(ctx, w, h, dt, state) {
       ctx.save();
       ctx.fillStyle = 'rgba(241, 245, 249, 0.72)';
-      const windDrift = state.activeWind * 0.14;
+      const windDrift = state.windDirection * state.activeWind * 0.14;
       this.snowflakes.forEach((f) => {
         f.y += f.speed * dt;
         f.x += (f.drift + windDrift) * dt;

@@ -43,6 +43,7 @@
       this.hudTempNeedle = document.getElementById('hud-temp-needle');
       this.hudLatchDot = document.getElementById('hud-latch-dot');
       this.hudLatchText = document.getElementById('hud-latch-text');
+      this.hudRelays = document.getElementById('hud-relays');
       this.hudStabilityVal = document.getElementById('hud-stability-val');
       this.hudStabilityFill = document.getElementById('hud-stability-fill');
       this.hudProgressFill = document.getElementById('hud-progress-fill');
@@ -66,7 +67,8 @@
         fwd: document.getElementById('ctrl-fwd'),
         cool: document.getElementById('ctrl-cool'),
         heat: document.getElementById('ctrl-heat'),
-        power: document.getElementById('ctrl-power')
+        power: document.getElementById('ctrl-power'),
+        latch: document.getElementById('ctrl-latch')
       };
     }
 
@@ -151,6 +153,10 @@
           this.toggleHeatPower();
           return;
         }
+        if (e.code === 'KeyE' && this.mode === 'PLAYING') {
+          this.sim.activateLatch(-1);
+          return;
+        }
         if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(e.key)) {
           if (this.mode === 'PLAYING') e.preventDefault();
         }
@@ -161,29 +167,32 @@
         this.keys.delete(e.code);
       });
 
-      // Canvas sheave hover & click interaction
+      // Canvas latch hover & click interaction
       this.canvas.addEventListener('pointermove', (e) => {
         if (this.mode !== 'PLAYING') {
-          this.renderer.hoveredSheave = -1;
+          this.renderer.hoveredLatch = -1;
           this.canvas.style.cursor = 'default';
           return;
         }
         const rect = this.canvas.getBoundingClientRect();
-        const idx = this.renderer.hitTestSheave(e.clientX - rect.left, e.clientY - rect.top, this.sim.state);
-        this.renderer.hoveredSheave = idx;
+        const idx = this.renderer.hitTestLatch(e.clientX - rect.left, e.clientY - rect.top, this.sim.state);
+        this.renderer.hoveredLatch = idx;
         this.canvas.style.cursor = idx >= 0 ? 'pointer' : 'default';
       });
 
       this.canvas.addEventListener('pointerdown', (e) => {
         if (this.mode !== 'PLAYING') return;
         const rect = this.canvas.getBoundingClientRect();
-        const idx = this.renderer.hitTestSheave(e.clientX - rect.left, e.clientY - rect.top, this.sim.state);
+        const idx = this.renderer.hitTestLatch(e.clientX - rect.left, e.clientY - rect.top, this.sim.state);
         if (idx >= 0) {
-          this.sim.interactSheave(idx);
+          this.sim.activateLatch(idx);
         }
       });
 
       this.ctrlBtns.power.addEventListener('click', () => this.toggleHeatPower());
+      this.ctrlBtns.latch.addEventListener('click', () => {
+        if (this.mode === 'PLAYING') this.sim.activateLatch(-1);
+      });
 
       // Touch / Mouse control deck buttons
       ['rev', 'brake', 'fwd', 'cool', 'heat'].forEach((key) => {
@@ -336,9 +345,11 @@
       this.hudTempSafe.style.left = `${Math.max(0, safeLeft)}%`;
       this.hudTempSafe.style.width = `${Math.min(100, safeWidth)}%`;
 
-      // Latch status + live bending angle
+      // Latch status + live bending angle + activated relay latches
       this.hudLatchText.textContent = `${s.latchStatus} (${s.bendingAngle >= 0 ? '+' : ''}${s.bendingAngle.toFixed(1)}°)`;
       this.hudLatchDot.className = `status-dot ${s.latchStatus.toLowerCase()}`;
+      const activated = s.latches.filter((l) => l.activated).length;
+      this.hudRelays.textContent = `RELAYS: ${activated} / ${s.latches.length}`;
 
       // Cable stability
       const stab = Math.round(s.stability);
