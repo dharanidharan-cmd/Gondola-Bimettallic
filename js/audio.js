@@ -65,6 +65,18 @@
       this.playTone(540, 0.05, 'sine', 0.05, 440);
     }
 
+    playSwitch(kind) {
+      if (kind === 'heat') {
+        this.playTone(320, 0.12, 'sawtooth', 0.07, 520);
+      } else if (kind === 'cool') {
+        this.playTone(620, 0.12, 'sine', 0.07, 290);
+      } else if (kind === 'mirror') {
+        this.playTone(460, 0.14, 'triangle', 0.08, 690);
+      } else {
+        this.playClick();
+      }
+    }
+
     playWin() {
       const notes = [523.25, 659.25, 783.99, 1046.5];
       notes.forEach((n, idx) => {

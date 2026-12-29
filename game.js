@@ -44,6 +44,7 @@
       this.hudLatchDot = document.getElementById('hud-latch-dot');
       this.hudLatchText = document.getElementById('hud-latch-text');
       this.hudRelays = document.getElementById('hud-relays');
+      this.laneDeckGroup = document.getElementById('lane-deck-group');
       this.hudStabilityVal = document.getElementById('hud-stability-val');
       this.hudStabilityFill = document.getElementById('hud-stability-fill');
       this.hudProgressFill = document.getElementById('hud-progress-fill');
@@ -69,7 +70,8 @@
         heat: document.getElementById('ctrl-heat'),
         power: document.getElementById('ctrl-power'),
         latch: document.getElementById('ctrl-latch'),
-        mirror: document.getElementById('ctrl-mirror')
+        mirror: document.getElementById('ctrl-mirror'),
+        lane: document.getElementById('ctrl-lane')
       };
     }
 
@@ -162,6 +164,19 @@
           this.sim.toggleMirror();
           return;
         }
+        if ((e.code === 'Tab' || e.code === 'Digit1' || e.code === 'Digit2') && !e.repeat && this.mode === 'PLAYING') {
+          e.preventDefault();
+          if (e.code === 'Digit1') this.sim.selectLane(0);
+          else if (e.code === 'Digit2') this.sim.selectLane(1);
+          else this.sim.cycleLane();
+          return;
+        }
+        if ((e.code === 'KeyW' || e.code === 'ArrowUp') && !e.repeat && this.mode === 'PLAYING') {
+          this.sim.triggerHeatSwitch();
+        }
+        if ((e.code === 'KeyS' || e.code === 'ArrowDown') && !e.repeat && this.mode === 'PLAYING') {
+          this.sim.triggerCoolSwitch();
+        }
         if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(e.key)) {
           if (this.mode === 'PLAYING') e.preventDefault();
         }
@@ -212,6 +227,9 @@
       this.ctrlBtns.mirror.addEventListener('click', () => {
         if (this.mode === 'PLAYING') this.sim.toggleMirror();
       });
+      this.ctrlBtns.lane.addEventListener('click', () => {
+        if (this.mode === 'PLAYING') this.sim.cycleLane();
+      });
 
       // Touch / Mouse control deck buttons
       ['rev', 'brake', 'fwd', 'cool', 'heat'].forEach((key) => {
@@ -222,6 +240,8 @@
         btn.addEventListener('pointerdown', (e) => {
           e.preventDefault();
           setActive(true);
+          if (key === 'heat' && this.mode === 'PLAYING') this.sim.triggerHeatSwitch();
+          if (key === 'cool' && this.mode === 'PLAYING') this.sim.triggerCoolSwitch();
         });
         btn.addEventListener('pointerup', () => setActive(false));
         btn.addEventListener('pointerleave', () => setActive(false));
@@ -286,6 +306,7 @@
       this.controlDeck.classList.remove('hidden');
 
       this.hudLevel.textContent = `LVL ${level.id} · ${level.name}`;
+      this.laneDeckGroup.classList.toggle('hidden', level.lanes.length <= 1);
       this.syncHud();
     }
 
@@ -345,6 +366,7 @@
     syncHud() {
       const s = this.sim.state;
       if (!s) return;
+      const lane = this.sim.getActiveLane();
 
       // Timer MM:SS
       const totalSec = Math.ceil(s.timeRemaining);
@@ -353,20 +375,20 @@
       this.hudTimer.textContent = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
       this.hudTimer.style.color = totalSec <= 15 ? '#f87171' : '#f1f5f9';
 
-      // Temperature & needle (-30°C..80°C mapped to 0%..100%)
+      // Active lane temperature & needle (-30°C..80°C mapped to 0%..100%)
       const span = s.maxTemp - s.minTemp;
-      this.hudTempVal.textContent = `${s.temperature.toFixed(1)}°C / ${s.targetTemp}°C`;
-      const tempPct = ((s.temperature - s.minTemp) / span) * 100;
+      this.hudTempVal.textContent = `${lane.temperature.toFixed(1)}°C / ${lane.targetTemp}°C`;
+      const tempPct = ((lane.temperature - s.minTemp) / span) * 100;
       this.hudTempNeedle.style.left = `${Math.max(2, Math.min(98, tempPct))}%`;
 
-      const safeLeft = ((s.targetTemp - s.tempTolerance - s.minTemp) / span) * 100;
-      const safeWidth = ((s.tempTolerance * 2) / span) * 100;
+      const safeLeft = ((lane.targetTemp - lane.tempTolerance - s.minTemp) / span) * 100;
+      const safeWidth = ((lane.tempTolerance * 2) / span) * 100;
       this.hudTempSafe.style.left = `${Math.max(0, safeLeft)}%`;
       this.hudTempSafe.style.width = `${Math.min(100, safeWidth)}%`;
 
       // Latch status + live bending angle + activated relay latches
-      this.hudLatchText.textContent = `${s.latchStatus} (${s.bendingAngle >= 0 ? '+' : ''}${s.bendingAngle.toFixed(1)}°)`;
-      this.hudLatchDot.className = `status-dot ${s.latchStatus.toLowerCase()}`;
+      this.hudLatchText.textContent = `${lane.latchStatus} (${lane.bendingAngle >= 0 ? '+' : ''}${lane.bendingAngle.toFixed(1)}°)`;
+      this.hudLatchDot.className = `status-dot ${lane.latchStatus.toLowerCase()}`;
       const activated = s.latches.filter((l) => l.activated).length;
       this.hudRelays.textContent = `RELAYS: ${activated} / ${s.latches.length}`;
 
@@ -381,14 +403,25 @@
           ? 'linear-gradient(90deg, #f59e0b, #fbbf24)'
           : 'linear-gradient(90deg, #ef4444, #f87171)';
 
-      // Mirror angle readout
+      // Switch cooldowns, activation animations, mirror & lane UI
+      this.ctrlBtns.heat.classList.toggle('cooldown', s.switches.heatCooldown > 0);
+      this.ctrlBtns.cool.classList.toggle('cooldown', s.switches.coolCooldown > 0);
+      this.ctrlBtns.mirror.classList.toggle('cooldown', s.switches.mirrorCooldown > 0);
+      this.ctrlBtns.heat.classList.toggle('switch-flash', s.switches.heatFlash > 0);
+      this.ctrlBtns.cool.classList.toggle('switch-flash', s.switches.coolFlash > 0);
+      this.ctrlBtns.mirror.classList.toggle('switch-flash', s.switches.mirrorFlash > 0);
+
       if (s.mirror) {
         this.ctrlBtns.mirror.textContent = `🪞 ${s.mirror.targetAngle}°`;
-        this.ctrlBtns.mirror.classList.toggle('active', s.mirror.heatEffect > 0);
+        this.ctrlBtns.mirror.classList.toggle('active', s.mirror.heatEffectLane1 > 0 || s.mirror.heatEffectLane2 > 0);
+      }
+
+      if (s.lanes.length > 1) {
+        this.ctrlBtns.lane.textContent = `LANE ${s.activeLaneIndex + 1}`;
       }
 
       // Route progress
-      this.hudProgressFill.style.width = `${Math.round(s.progress * 100)}%`;
+      this.hudProgressFill.style.width = `${Math.round(lane.progress * 100)}%`;
     }
 
     showOutcome() {

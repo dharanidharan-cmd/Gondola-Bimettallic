@@ -286,6 +286,16 @@ body {
   color: #270e02;
 }
 
+.ctrl-btn.cooldown {
+  opacity: 0.58;
+  cursor: wait;
+}
+
+.ctrl-btn.switch-flash {
+  box-shadow: 0 0 14px rgba(245, 158, 11, 0.85);
+  transform: scale(1.06);
+}
+
 .progress-wrap {
   width: 120px;
   height: 10px;

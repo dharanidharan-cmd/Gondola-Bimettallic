@@ -8,8 +8,8 @@
 
   /**
    * Core physics & strategy simulation for Gondola Bimetallic.
-   * Models bimetallic strip bending angle, interactive relay circuit latches,
-   * gear/connecting-rod sheave coupling, and timed crosswind sway alignment.
+   * Supports 1 or 2 independent cable lanes, thermal strips, circuit latches,
+   * interactive switches with cooldowns, 45° mirror panels, and crosswind alignment.
    */
   class TramwaySimulation {
     constructor(soundEngine) {
@@ -22,59 +22,115 @@
     }
 
     loadLevel(level) {
-      const targetAngle = TramwaySimulation.tempToAngle(level.targetTemp);
+      const lanes = level.lanes.map((cfg, idx) => ({
+        id: cfg.id,
+        name: cfg.name,
+        yShift: cfg.yShift || 0,
+        ambientTemp: cfg.ambientTemp,
+        temperature: cfg.startTemp,
+        targetTemp: cfg.targetTemp,
+        tempTolerance: cfg.tempTolerance,
+        targetAngle: TramwaySimulation.tempToAngle(cfg.targetTemp),
+        angleTolerance: cfg.tempTolerance * DEG_PER_C,
+        bendingAngle: TramwaySimulation.tempToAngle(cfg.startTemp),
+        circuitClosed: false,
+        latchStatus: 'UNLATCHED',
+        progress: 0.12 + idx * 0.06,
+        velocity: 0,
+        swayAngle: 0,
+        swayVel: 0,
+        latchPos: cfg.latchPos
+      }));
+
+      // Create one circuit latch per lane (or per pylon if 1 lane with multiple pylons)
+      const latches =
+        lanes.length > 1
+          ? lanes.map((ln, idx) => ({
+              id: idx,
+              laneIndex: idx,
+              pos: ln.latchPos,
+              yShift: ln.yShift,
+              activated: false,
+              cooldown: 0,
+              boostTimer: 0,
+              spinBoost: 0,
+              feedback: null,
+              feedbackTimer: 0
+            }))
+          : level.pylons.map((pos, idx) => ({
+              id: idx,
+              laneIndex: 0,
+              pos,
+              yShift: lanes[0].yShift,
+              activated: false,
+              cooldown: 0,
+              boostTimer: 0,
+              spinBoost: 0,
+              feedback: null,
+              feedbackTimer: 0
+            }));
+
       this.state = {
         level,
         minTemp: MIN_TEMP,
         maxTemp: MAX_TEMP,
-        targetTemp: level.targetTemp,
-        tempTolerance: level.tempTolerance,
-        targetAngle,
-        angleTolerance: level.tempTolerance * DEG_PER_C,
-        progress: 0.02,
-        returnProgress: 0.92,
-        velocity: 0,
-        cablePhase: 0,
-        temperature: level.startTemp,
-        bendingAngle: TramwaySimulation.tempToAngle(level.startTemp),
-        circuitClosed: true,
-        latchStatus: 'LOCKED', // LOCKED | STRAINED | UNLATCHED
+        lanes,
+        activeLaneIndex: 0,
+        latches,
         stability: 100,
         timeRemaining: level.timeLimit,
         elapsed: 0,
+        cablePhase: 0,
         wheelAngle: 0,
         gearAngle: 0,
-        swayAngle: 0,
-        swayVel: 0,
+        returnProgress: 0.88,
         returnSwayAngle: 0,
         cableVibration: 0,
-        windDirection: 1, // +1 right, -1 left
-        activeWind: 0.15, // 0..1.6
+        windDirection: 1,
+        activeWind: 0.05,
         mechanismAligned: true,
         mirror: {
-          angle: 0, // Current animated angle in degrees
-          targetAngle: 0, // Discrete 45-deg steps (0..315)
+          angle: 0,
+          targetAngle: 0,
           rotating: false,
-          heatEffect: 0
+          heatEffectLane1: 0,
+          heatEffectLane2: 0
+        },
+        switches: {
+          heatCooldown: 0,
+          coolCooldown: 0,
+          mirrorCooldown: 0,
+          heatFlash: 0,
+          coolFlash: 0,
+          mirrorFlash: 0
         },
         driveInput: 0,
         thermalInput: 0,
         heatPower: 1,
         braking: false,
-        latches: level.pylons.map((pos, idx) => ({
-          id: idx,
-          pos,
-          activated: false,
-          cooldown: 0,
-          boostTimer: 0,
-          spinBoost: 0,
-          feedback: null, // 'SUCCESS' | 'FAIL' | null
-          feedbackTimer: 0
-        })),
         sparks: [],
         outcome: null
       };
+
+      // Initialize initial latch status for each lane
+      this.evaluateLaneLatches(true);
       return this.state;
+    }
+
+    getActiveLane() {
+      return this.state.lanes[this.state.activeLaneIndex] || this.state.lanes[0];
+    }
+
+    selectLane(index) {
+      if (!this.state || index < 0 || index >= this.state.lanes.length) return;
+      this.state.activeLaneIndex = index;
+      this.sound.playClick();
+    }
+
+    cycleLane() {
+      if (!this.state || this.state.lanes.length <= 1) return;
+      this.state.activeLaneIndex = (this.state.activeLaneIndex + 1) % this.state.lanes.length;
+      this.sound.playClick();
     }
 
     setControls({ driveInput, thermalInput, braking, heatPower }) {
@@ -87,54 +143,63 @@
       }
     }
 
-    /**
-     * Rotates the interactive mirror panel by exactly 45 degrees.
-     * Prevents unintended repeated rotations while a rotation is already in progress.
-     */
+    triggerHeatSwitch() {
+      const s = this.state;
+      if (!s || s.outcome || s.switches.heatCooldown > 0) return false;
+      const lane = this.getActiveLane();
+      lane.temperature = Math.min(MAX_TEMP, lane.temperature + 4.5 * s.heatPower);
+      s.switches.heatCooldown = 0.42;
+      s.switches.heatFlash = 0.35;
+      this.sound.playSwitch('heat');
+      return true;
+    }
+
+    triggerCoolSwitch() {
+      const s = this.state;
+      if (!s || s.outcome || s.switches.coolCooldown > 0) return false;
+      const lane = this.getActiveLane();
+      lane.temperature = Math.max(MIN_TEMP, lane.temperature - 4.5 * s.heatPower);
+      s.switches.coolCooldown = 0.42;
+      s.switches.coolFlash = 0.35;
+      this.sound.playSwitch('cool');
+      return true;
+    }
+
     toggleMirror() {
       const s = this.state;
-      if (!s || s.outcome || s.mirror.rotating) {
+      if (!s || s.outcome || s.mirror.rotating || s.switches.mirrorCooldown > 0) {
         return false;
       }
       s.mirror.targetAngle = (s.mirror.targetAngle + 45) % 360;
       s.mirror.rotating = true;
-      this.sound.playClick();
+      s.switches.mirrorCooldown = 0.55;
+      s.switches.mirrorFlash = 0.35;
+      this.sound.playSwitch('mirror');
       return true;
     }
 
-    /**
-     * Attempts to activate a pylon's interactive circuit latch (or the nearest unactivated latch).
-     * Requires: (1) not already activated, (2) exact temperature & bending angle threshold,
-     * and (3) mechanism aligned (not swaying excessively from crosswind).
-     */
     activateLatch(latchIndex = -1) {
       const s = this.state;
       if (!s || s.outcome) return false;
 
       let targetIdx = latchIndex;
       if (targetIdx < 0) {
-        // Find nearest unactivated latch within proximity
-        let bestDist = Infinity;
-        s.latches.forEach((l, idx) => {
-          if (!l.activated) {
-            const d = Math.abs(s.progress - l.pos);
-            if (d < bestDist) {
-              bestDist = d;
-              targetIdx = idx;
-            }
-          }
-        });
+        // Prefer unactivated latch on active lane
+        targetIdx = s.latches.findIndex((l) => !l.activated && l.laneIndex === s.activeLaneIndex);
+        if (targetIdx < 0) {
+          targetIdx = s.latches.findIndex((l) => !l.activated);
+        }
       }
 
       const latch = s.latches[targetIdx];
       if (!latch || latch.activated || latch.cooldown > 0) {
-        return false; // Prevent repeated or invalid activation
+        return false;
       }
 
-      // Must be within range of the pylon mechanism (unless clicked directly while close)
-      const inRange = Math.abs(s.progress - latch.pos) <= 0.14;
-      const thermalValid = s.latchStatus === 'LOCKED';
-      const swayValid = s.mechanismAligned;
+      const lane = s.lanes[latch.laneIndex];
+      const inRange = Math.abs(lane.progress - latch.pos) <= 0.22;
+      const thermalValid = lane.latchStatus === 'LOCKED';
+      const swayValid = s.mechanismAligned && Math.abs(lane.swayAngle) <= 0.095;
 
       if (inRange && thermalValid && swayValid) {
         latch.activated = true;
@@ -145,29 +210,35 @@
         s.stability = Math.min(100, s.stability + 10);
         s.cableVibration = Math.max(0.2, s.cableVibration * 0.3);
 
-        this.spawnSparks(latch.pos, '#34d399', 14);
+        this.spawnSparks(latch.pos, latch.yShift, '#34d399', 14);
         this.sound.playLatchSnap(true);
+
+        // Complete level immediately when all required latches are activated
+        if (s.level.completeOnAllLatches && s.latches.every((l) => l.activated)) {
+          s.outcome = 'WIN';
+          this.sound.playWin();
+        }
         return true;
       } else {
-        // Failed activation (wrong temp/angle, wind misalignment, or out of range)
-        latch.cooldown = 1.2;
+        latch.cooldown = 1.1;
         latch.feedback = 'FAIL';
-        latch.feedbackTimer = 1.2;
+        latch.feedbackTimer = 1.1;
         s.stability = Math.max(0, s.stability - 6);
-        s.cableVibration += 1.8;
+        s.cableVibration += 1.6;
 
-        this.spawnSparks(latch.pos, '#ef4444', 8);
+        this.spawnSparks(latch.pos, latch.yShift, '#ef4444', 8);
         this.sound.playLatchSnap(false);
         return false;
       }
     }
 
-    spawnSparks(tPos, color, count) {
+    spawnSparks(tPos, yShift, color, count) {
       const s = this.state;
       for (let i = 0; i < count; i++) {
         const angle = (Math.PI * 2 * i) / count + Math.random() * 0.3;
         s.sparks.push({
           tPos,
+          yShift,
           color,
           vx: Math.cos(angle) * (24 + Math.random() * 32),
           vy: Math.sin(angle) * (24 + Math.random() * 32),
@@ -179,6 +250,33 @@
       }
     }
 
+    evaluateLaneLatches(silent = false) {
+      const s = this.state;
+      s.lanes.forEach((lane, idx) => {
+        const tempDiff = Math.abs(lane.temperature - lane.targetTemp);
+        const angleDiff = Math.abs(lane.bendingAngle - lane.targetAngle);
+        const inLock = tempDiff <= lane.tempTolerance && angleDiff <= lane.angleTolerance;
+        const inStrain = tempDiff <= lane.tempTolerance * 1.45 && angleDiff <= lane.angleTolerance * 1.45;
+
+        const prev = lane.latchStatus;
+        if (inLock) {
+          lane.latchStatus = 'LOCKED';
+          lane.circuitClosed = true;
+        } else if (inStrain) {
+          lane.latchStatus = 'STRAINED';
+          lane.circuitClosed = true;
+        } else {
+          lane.latchStatus = 'UNLATCHED';
+          lane.circuitClosed = false;
+        }
+
+        if (!silent && idx === s.activeLaneIndex && prev !== lane.latchStatus) {
+          if (lane.latchStatus === 'UNLATCHED') this.sound.playLatchSnap(false);
+          else if (prev === 'UNLATCHED') this.sound.playLatchSnap(true);
+        }
+      });
+    }
+
     update(dt) {
       const s = this.state;
       if (!s || s.outcome) return;
@@ -186,22 +284,22 @@
       s.elapsed += dt;
       s.timeRemaining = Math.max(0, s.timeRemaining - dt);
 
-      // 1. Environmental zones & dynamic crosswind gusts
-      let zoneTempDelta = 0;
-      let windBase = 0.2;
-      for (const z of s.level.zones) {
-        if (s.progress >= z.start && s.progress <= z.end) {
-          if (z.type === 'cold') zoneTempDelta -= z.intensity;
-          else if (z.type === 'heat') zoneTempDelta += z.intensity;
-          else if (z.type === 'wind') windBase += z.intensity;
-        }
-      }
-      // Periodic crosswind gusts with alternating direction
-      const gustWave = Math.sin(s.elapsed * 0.85);
-      s.windDirection = gustWave >= 0 ? 1 : -1;
-      s.activeWind = windBase + Math.abs(gustWave) * (0.35 + s.level.id * 0.08);
+      // Update switch cooldowns & flashes
+      ['heatCooldown', 'coolCooldown', 'mirrorCooldown', 'heatFlash', 'coolFlash', 'mirrorFlash'].forEach((k) => {
+        if (s.switches[k] > 0) s.switches[k] = Math.max(0, s.switches[k] - dt);
+      });
 
-      // 1b. Smooth 45-degree mirror panel rotation & solar-thermal effect
+      // 1. Crosswind gusts (minimal in Level 1, stronger in Level 2+)
+      const mult = s.level.windMultiplier !== undefined ? s.level.windMultiplier : 1;
+      const gustWave = Math.sin(s.elapsed * 0.9);
+      s.windDirection = gustWave >= 0 ? 1 : -1;
+      let windZoneBonus = 0;
+      for (const z of s.level.zones) {
+        if (z.type === 'wind') windZoneBonus += z.intensity * 0.5;
+      }
+      s.activeWind = (0.12 + Math.abs(gustWave) * 0.45 + windZoneBonus) * mult;
+
+      // 2. Mirror smooth 45-deg rotation & thermal effect on lanes
       const m = s.mirror;
       let angleDelta = m.targetAngle - (m.angle % 360);
       if (angleDelta > 180) angleDelta -= 360;
@@ -216,78 +314,73 @@
         m.rotating = false;
       }
 
-      // Mirror orientation influences bimetallic strip heating
-      if (m.targetAngle === 45) m.heatEffect = 11;
-      else if (m.targetAngle === 90) m.heatEffect = 6;
-      else if (m.targetAngle === 180) m.heatEffect = -4; // Shade deflection
-      else m.heatEffect = 0;
+      // Mirror angle directs solar heat or shade onto Upper (Lane 1) & Lower (Lane 2)
+      m.heatEffectLane1 = m.targetAngle === 45 ? 10 : m.targetAngle === 90 ? 6 : m.targetAngle === 180 ? -5 : 0;
+      m.heatEffectLane2 = m.targetAngle === 225 ? 10 : m.targetAngle === 90 ? 5 : m.targetAngle === 180 ? -6 : 0;
 
-      // 2. Bimetallic strip thermal dynamics
-      const ambientPull = (s.level.ambientTemp - s.temperature) * 0.22;
-      const regulatorPower = s.thermalInput * (20 * s.heatPower);
-      s.temperature += (ambientPull + zoneTempDelta + regulatorPower + m.heatEffect) * dt;
-      s.temperature = Math.max(MIN_TEMP, Math.min(MAX_TEMP, s.temperature));
+      // 3. Per-lane thermal, bending, drive & sway physics
+      const activeLane = this.getActiveLane();
+      let anyUnlatchedSlip = false;
 
-      const targetPhysicalAngle = TramwaySimulation.tempToAngle(s.temperature);
-      s.bendingAngle += (targetPhysicalAngle - s.bendingAngle) * Math.min(1, 10 * dt);
+      s.lanes.forEach((lane, idx) => {
+        let zoneTempDelta = 0;
+        for (const z of s.level.zones) {
+          if (lane.progress >= z.start && lane.progress <= z.end) {
+            if (z.type === 'cold') zoneTempDelta -= z.intensity;
+            else if (z.type === 'heat') zoneTempDelta += z.intensity;
+          }
+        }
 
-      // 3. Circuit latch threshold check (exact temperature + bending angle)
-      const tempDiff = Math.abs(s.temperature - s.targetTemp);
-      const angleDiff = Math.abs(s.bendingAngle - s.targetAngle);
-      const inLockBand = tempDiff <= s.tempTolerance && angleDiff <= s.angleTolerance;
-      const inStrainBand = tempDiff <= s.tempTolerance * 1.45 && angleDiff <= s.angleTolerance * 1.45;
+        const mirrorHeat = idx === 0 ? m.heatEffectLane1 : m.heatEffectLane2;
+        const playerHeat = idx === s.activeLaneIndex ? s.thermalInput * (14 * s.heatPower) : 0;
+        const ambientPull = (lane.ambientTemp - lane.temperature) * 0.16;
 
-      const prevLatch = s.latchStatus;
-      if (inLockBand) {
-        s.latchStatus = 'LOCKED';
-        s.circuitClosed = true;
-      } else if (inStrainBand) {
-        s.latchStatus = 'STRAINED';
-        s.circuitClosed = true;
-      } else {
-        s.latchStatus = 'UNLATCHED';
-        s.circuitClosed = false;
-      }
+        lane.temperature += (ambientPull + zoneTempDelta + mirrorHeat + playerHeat) * dt;
+        lane.temperature = Math.max(MIN_TEMP, Math.min(MAX_TEMP, lane.temperature));
 
-      if (prevLatch !== s.latchStatus) {
-        if (s.latchStatus === 'UNLATCHED') this.sound.playLatchSnap(false);
-        else if (prevLatch === 'UNLATCHED') this.sound.playLatchSnap(true);
-      }
+        const targetPhysAngle = TramwaySimulation.tempToAngle(lane.temperature);
+        lane.bendingAngle += (targetPhysAngle - lane.bendingAngle) * Math.min(1, 10 * dt);
 
-      // 4. Gondola drive, sheave coupling & gear rotation
-      // Activated relay latches boost traction and speed!
-      const activatedCount = s.latches.filter((l) => l.activated).length;
-      const tractionBonus = 1 + activatedCount * 0.06;
-      const maxSpeed = 0.066 * tractionBonus;
+        // Drive physics (active lane responds to player throttle; inactive lane coasts gently)
+        const maxSpeed = 0.068;
+        const drive = idx === s.activeLaneIndex ? s.driveInput : 0;
+        if (s.braking && idx === s.activeLaneIndex) {
+          lane.velocity *= Math.pow(0.02, dt);
+        } else if (!lane.circuitClosed) {
+          lane.velocity += -0.032 * dt;
+          lane.velocity = Math.max(-0.04, Math.min(0.02, lane.velocity));
+          anyUnlatchedSlip = true;
+        } else {
+          const targetVel = drive * maxSpeed;
+          lane.velocity += (targetVel - lane.velocity) * Math.min(1, 3.8 * dt);
+        }
 
-      if (s.braking) {
-        s.velocity *= Math.pow(0.02, dt);
-      } else if (!s.circuitClosed) {
-        s.velocity += -0.055 * dt;
-        s.velocity = Math.max(-0.06, Math.min(0.02, s.velocity));
-      } else {
-        const accel = s.latchStatus === 'STRAINED' ? 0.075 : 0.11;
-        const targetVel = s.driveInput * maxSpeed * (s.latchStatus === 'STRAINED' ? 0.78 : 1.0);
-        s.velocity += (targetVel - s.velocity) * Math.min(1, accel * 35 * dt);
-      }
+        lane.progress += lane.velocity * dt;
+        lane.progress = Math.max(0.04, Math.min(0.95, lane.progress));
 
-      s.progress += s.velocity * dt;
-      if (s.progress < 0.01) {
-        s.progress = 0.01;
-        s.velocity = Math.max(0, s.velocity);
-      }
+        // Sway dynamics
+        const windTorque = s.windDirection * s.activeWind * 0.32 * (s.braking && idx === s.activeLaneIndex ? 0.35 : 1.0);
+        const accelTorque = -drive * 0.14;
+        const spring = -lane.swayAngle * 13 - lane.swayVel * 3.1;
+        lane.swayVel += (windTorque + accelTorque + spring) * dt;
+        lane.swayAngle += lane.swayVel * dt;
+      });
 
-      s.returnProgress = Math.max(0.04, Math.min(0.96, 1.0 - s.progress));
-      s.cablePhase = (s.cablePhase + s.velocity * 1.4 * dt + 0.012 * dt) % 1;
+      this.evaluateLaneLatches(false);
+
+      // 4. Shared cable, sheave, gear & stability updates
+      s.cablePhase = (s.cablePhase + activeLane.velocity * 1.4 * dt + 0.012 * dt) % 1;
       if (s.cablePhase < 0) s.cablePhase += 1;
 
-      // Sheave & gear rotation directly respond to bending angle alignment + velocity
+      const angleDiff = Math.abs(activeLane.bendingAngle - activeLane.targetAngle);
       const angleAlignment = Math.max(0.15, 1 - angleDiff / 30);
-      const sheaveSpinRate = (s.velocity * 48 + 0.65 * angleAlignment) * (s.circuitClosed ? 1 : -0.4);
-      s.wheelAngle += sheaveSpinRate * dt;
-      s.gearAngle += sheaveSpinRate * 1.6 * dt;
+      const sheaveSpin = (activeLane.velocity * 48 + 0.65 * angleAlignment) * (activeLane.circuitClosed ? 1 : -0.4);
+      s.wheelAngle += sheaveSpin * dt;
+      s.gearAngle += sheaveSpin * 1.6 * dt;
 
-      // Update latches & sparks
+      s.returnProgress = Math.max(0.04, Math.min(0.96, 1.0 - activeLane.progress));
+      s.returnSwayAngle = Math.sin(s.elapsed * 2.2 + 1.4) * (0.04 + s.activeWind * 0.05);
+
       s.latches.forEach((l) => {
         if (l.cooldown > 0) l.cooldown = Math.max(0, l.cooldown - dt);
         if (l.boostTimer > 0) l.boostTimer = Math.max(0, l.boostTimer - dt);
@@ -306,51 +399,23 @@
         return sp.life > 0;
       });
 
-      // 5. Crosswind sway, mechanism alignment & cable stability
       let stabilityDrain = 0;
-      if (!s.circuitClosed && !s.braking) {
-        stabilityDrain += 7.5;
-      }
+      if (anyUnlatchedSlip && !s.braking) stabilityDrain += 4.5;
+      if (s.activeWind > 0.7) stabilityDrain += (s.activeWind - 0.6) * 3.8;
 
-      const nearPylon = s.level.pylons.some((p) => Math.abs(s.progress - p) < 0.022);
-      const speedRatio = Math.abs(s.velocity) / maxSpeed;
-      if (nearPylon && speedRatio > 0.65) {
-        stabilityDrain += (speedRatio - 0.65) * 18;
-      }
-
-      if (s.activeWind > 0.65) {
-        stabilityDrain += (s.activeWind - 0.55) * (0.4 + speedRatio) * 5.2;
-      }
-
-      if (stabilityDrain === 0 && s.latchStatus === 'LOCKED' && s.stability < 100) {
-        s.stability = Math.min(100, s.stability + 1.8 * dt);
+      if (stabilityDrain === 0 && activeLane.latchStatus === 'LOCKED' && s.stability < 100) {
+        s.stability = Math.min(100, s.stability + 2.0 * dt);
       } else {
         s.stability = Math.max(0, s.stability - stabilityDrain * dt);
       }
 
-      const windTorque = s.windDirection * s.activeWind * 0.34 * (s.braking ? 0.35 : 1.0);
-      const accelTorque = -s.driveInput * 0.14;
-      const spring = -s.swayAngle * 13 - s.swayVel * 3.1;
-      s.swayVel += (windTorque + accelTorque + spring) * dt;
-      s.swayAngle += s.swayVel * dt;
-      s.returnSwayAngle = Math.sin(s.elapsed * 2.2 + 1.4) * (0.04 + s.activeWind * 0.05);
+      s.mechanismAligned = Math.abs(activeLane.swayAngle) <= 0.095 && !s.mirror.rotating;
 
-      // Mechanism alignment: strong wind sway or active mirror rotation misaligns the latch
-      s.mechanismAligned = Math.abs(s.swayAngle) <= 0.085 && !s.mirror.rotating;
-
-      const targetVib =
-        (!s.circuitClosed ? 3.4 : 0.35) +
-        (nearPylon && speedRatio > 0.65 ? 2.4 : 0) +
-        s.activeWind * 0.9 +
-        (1 - s.stability / 100) * 2.8;
+      const targetVib = (!activeLane.circuitClosed ? 2.6 : 0.35) + s.activeWind * 0.9;
       s.cableVibration += (targetVib - s.cableVibration) * Math.min(1, 6 * dt);
 
-      // 6. Win / loss conditions
-      if (s.progress >= 0.98) {
-        s.progress = 0.98;
-        s.outcome = 'WIN';
-        this.sound.playWin();
-      } else if (s.stability <= 0) {
+      // Loss conditions
+      if (s.stability <= 0) {
         s.stability = 0;
         s.outcome = 'FAIL_STABILITY';
         this.sound.playFail();

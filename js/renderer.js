@@ -2,9 +2,9 @@
   'use strict';
 
   /**
-   * Responsive HTML5 Canvas 2D renderer for the alpine tramway environment,
-   * industrial stations, interactive circuit latches with gears & connecting rods,
-   * animated cables, crosswind indicators, and live bimetallic strip cutaway.
+   * Responsive HTML5 Canvas 2D renderer supporting 1 or 2 separate cable lanes,
+   * dual bimetallic thermal strips, interactive circuit latches, 45° mirror panels,
+   * crosswind indicators, and guided Level 1 hints.
    */
   class TramwayRenderer {
     constructor(canvas) {
@@ -47,17 +47,17 @@
       this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     }
 
-    getCablePoint(t, state) {
+    getCablePoint(t, state, yShift = 0) {
       const marginX = Math.max(70, this.width * 0.08);
       const startX = marginX;
       const endX = this.width - marginX;
-      const startY = this.height * 0.72;
-      const endY = this.height * 0.25;
+      const startY = this.height * (0.72 + yShift);
+      const endY = this.height * (0.25 + yShift);
 
       const x = startX + (endX - startX) * t;
       const linearY = startY + (endY - startY) * t;
 
-      const pylons = state.level.pylons || [0.33, 0.67];
+      const pylons = state.level.pylons || [0.5];
       const anchors = [0, ...pylons, 1];
       let spanStart = 0;
       let spanEnd = 1;
@@ -71,7 +71,7 @@
 
       const localT = (t - spanStart) / Math.max(0.001, spanEnd - spanStart);
       const spanLength = spanEnd - spanStart;
-      const sag = Math.sin(localT * Math.PI) * (24 * spanLength + 8);
+      const sag = Math.sin(localT * Math.PI) * (20 * spanLength + 7);
       const vibration = state.cableVibration * Math.sin(state.elapsed * 28 + t * 18);
 
       return {
@@ -81,16 +81,16 @@
       };
     }
 
-    getCableAngle(t, state) {
+    getCableAngle(t, state, yShift = 0) {
       const dt = 0.004;
-      const p1 = this.getCablePoint(Math.max(0, t - dt), state);
-      const p2 = this.getCablePoint(Math.min(1, t + dt), state);
+      const p1 = this.getCablePoint(Math.max(0, t - dt), state, yShift);
+      const p2 = this.getCablePoint(Math.min(1, t + dt), state, yShift);
       return Math.atan2(p2.y - p1.y, p2.x - p1.x);
     }
 
     getMirrorPos() {
       return {
-        x: this.width * 0.22,
+        x: this.width * 0.20,
         y: this.height * 0.78
       };
     }
@@ -105,10 +105,11 @@
     hitTestLatch(x, y, state) {
       if (!state || !state.latches) return -1;
       for (let i = 0; i < state.latches.length; i++) {
-        const anchor = this.getCablePoint(state.latches[i].pos, state);
+        const l = state.latches[i];
+        const anchor = this.getCablePoint(l.pos, state, l.yShift);
         const dx = x - anchor.x;
         const dy = y - (anchor.baseY + 8);
-        if (dx * dx + dy * dy <= 32 * 32) {
+        if (dx * dx + dy * dy <= 34 * 34) {
           return i;
         }
       }
@@ -126,18 +127,29 @@
       this.drawMountains(ctx, w, h);
       this.drawThermalZones(ctx, state);
       this.drawWindStreaks(ctx, w, h, dt, state);
+
+      // Draw each cable lane (1 in Level 1, 2 in Level 2)
+      state.lanes.forEach((lane, idx) => {
+        this.drawCables(ctx, state, lane.yShift, idx === state.activeLaneIndex);
+        this.drawStations(ctx, state, lane.yShift, idx);
+      });
+
       this.drawPylons(ctx, state);
-      this.drawCables(ctx, state);
-      this.drawReturnGondola(ctx, state);
-      this.drawStations(ctx, state);
       this.drawMirrorPanel(ctx, state);
-      this.drawGondola(ctx, state);
+
+      state.lanes.forEach((lane, idx) => {
+        this.drawGondola(ctx, state, lane, idx === state.activeLaneIndex);
+      });
+
       this.drawSparks(ctx, state);
       this.drawSnow(ctx, w, h, dt, state);
 
       if (showInspector) {
         this.drawBimetallicInspector(ctx, state);
         this.drawWindIndicator(ctx, w, state);
+        if (state.level.guidedHint) {
+          this.drawGuidedHint(ctx, w, state);
+        }
       }
     }
 
@@ -257,23 +269,23 @@
     drawThermalZones(ctx, state) {
       const zones = state.level.zones || [];
       zones.forEach((zone) => {
-        const p1 = this.getCablePoint(zone.start, state);
-        const p2 = this.getCablePoint(zone.end, state);
+        const p1 = this.getCablePoint(zone.start, state, 0);
+        const p2 = this.getCablePoint(zone.end, state, 0);
         const cx = (p1.x + p2.x) * 0.5;
         const cy = (p1.y + p2.y) * 0.5;
         const radiusX = Math.max(36, (p2.x - p1.x) * 0.55);
-        const radiusY = 72;
+        const radiusY = 85;
 
         ctx.save();
         const grad = ctx.createRadialGradient(cx, cy, 10, cx, cy, radiusX);
         if (zone.type === 'cold') {
-          grad.addColorStop(0, 'rgba(56, 189, 248, 0.28)');
+          grad.addColorStop(0, 'rgba(56, 189, 248, 0.25)');
           grad.addColorStop(1, 'rgba(56, 189, 248, 0)');
         } else if (zone.type === 'heat') {
-          grad.addColorStop(0, 'rgba(249, 115, 22, 0.30)');
+          grad.addColorStop(0, 'rgba(249, 115, 22, 0.28)');
           grad.addColorStop(1, 'rgba(249, 115, 22, 0)');
         } else {
-          grad.addColorStop(0, 'rgba(148, 163, 184, 0.24)');
+          grad.addColorStop(0, 'rgba(148, 163, 184, 0.22)');
           grad.addColorStop(1, 'rgba(148, 163, 184, 0)');
         }
         ctx.fillStyle = grad;
@@ -285,18 +297,18 @@
         ctx.textAlign = 'center';
         ctx.fillStyle = zone.type === 'cold' ? '#7dd3fc' : zone.type === 'heat' ? '#fdba74' : '#cbd5e1';
         const label = zone.type === 'cold' ? '❄ CRYO POCKET' : zone.type === 'heat' ? '🔥 THERMAL VENT' : '💨 CROSSWIND';
-        ctx.fillText(label, cx, cy - 46);
+        ctx.fillText(label, cx, cy - 52);
         ctx.restore();
       });
     }
 
     drawWindStreaks(ctx, w, h, dt, state) {
-      const intensity = state.activeWind || 0.2;
+      const intensity = state.activeWind || 0.1;
       ctx.save();
       ctx.strokeStyle = `rgba(186, 230, 253, ${Math.min(0.45, intensity * 0.28)})`;
       ctx.lineWidth = 1.5;
       this.windStreaks.forEach((ws) => {
-        ws.x += state.windDirection * ws.speed * (0.6 + intensity) * dt;
+        ws.x += state.windDirection * ws.speed * (0.5 + intensity) * dt;
         if (ws.x > 1.1) ws.x = -0.1;
         if (ws.x < -0.1) ws.x = 1.1;
 
@@ -340,46 +352,40 @@
     drawPylons(ctx, state) {
       const latches = state.latches || [];
       latches.forEach((l, idx) => {
-        const anchor = this.getCablePoint(l.pos, state);
-        const baseY = Math.min(this.height * 0.92, anchor.baseY + 135);
+        const anchor = this.getCablePoint(l.pos, state, l.yShift);
+        const lane = state.lanes[l.laneIndex];
+        const baseY = Math.min(this.height * 0.92, anchor.baseY + 120);
         const isHovered = this.hoveredLatch === idx;
-        const inRange = Math.abs(state.progress - l.pos) <= 0.14;
+        const inRange = Math.abs(lane.progress - l.pos) <= 0.22;
         const sheaveAngle = state.wheelAngle + l.spinBoost * (l.boostTimer > 0 ? 1 : 0);
 
         ctx.save();
-        // Lattice tower legs
         ctx.strokeStyle = '#64748b';
         ctx.lineWidth = 3;
         ctx.beginPath();
-        ctx.moveTo(anchor.x - 16, baseY);
+        ctx.moveTo(anchor.x - 14, baseY);
         ctx.lineTo(anchor.x - 5, anchor.baseY + 8);
-        ctx.moveTo(anchor.x + 16, baseY);
+        ctx.moveTo(anchor.x + 14, baseY);
         ctx.lineTo(anchor.x + 5, anchor.baseY + 8);
         ctx.stroke();
 
-        // Cross-bracing
-        ctx.lineWidth = 1.6;
+        ctx.lineWidth = 1.5;
         ctx.strokeStyle = '#94a3b8';
-        const steps = 5;
-        for (let i = 0; i < steps; i++) {
-          const y1 = anchor.baseY + 12 + ((baseY - anchor.baseY - 12) * i) / steps;
-          const y2 = anchor.baseY + 12 + ((baseY - anchor.baseY - 12) * (i + 1)) / steps;
-          const w1 = 5 + (11 * i) / steps;
-          const w2 = 5 + (11 * (i + 1)) / steps;
+        for (let i = 0; i < 4; i++) {
+          const y1 = anchor.baseY + 12 + ((baseY - anchor.baseY - 12) * i) / 4;
+          const y2 = anchor.baseY + 12 + ((baseY - anchor.baseY - 12) * (i + 1)) / 4;
           ctx.beginPath();
-          ctx.moveTo(anchor.x - w1, y1);
-          ctx.lineTo(anchor.x + w2, y2);
-          ctx.moveTo(anchor.x + w1, y1);
-          ctx.lineTo(anchor.x - w2, y2);
+          ctx.moveTo(anchor.x - 6, y1);
+          ctx.lineTo(anchor.x + 8, y2);
+          ctx.moveTo(anchor.x + 6, y1);
+          ctx.lineTo(anchor.x - 8, y2);
           ctx.stroke();
         }
 
-        // Mechanical gear & connecting rod linked to sheave
         const gearX = anchor.x;
         const gearY = anchor.baseY + 22;
         this.drawGear(ctx, gearX, gearY, 8.5, 8, state.gearAngle, l.activated ? '#10b981' : '#64748b');
 
-        // Articulated connecting rod from gear crank to upper sheave arm
         const crankX = gearX + Math.cos(state.gearAngle) * 5;
         const crankY = gearY + Math.sin(state.gearAngle) * 5;
         ctx.strokeStyle = '#cbd5e1';
@@ -389,37 +395,30 @@
         ctx.lineTo(anchor.x + 11, anchor.baseY + 4);
         ctx.stroke();
 
-        // Top cross-arm & rotating sheave wheels
         ctx.fillStyle = '#334155';
         ctx.fillRect(anchor.x - 18, anchor.baseY + 4, 36, 7);
         this.drawWheel(ctx, anchor.x - 11, anchor.baseY + 4, 6.5, sheaveAngle, '#f59e0b');
         this.drawWheel(ctx, anchor.x + 11, anchor.baseY + 4, 6.5, sheaveAngle, '#f59e0b');
 
-        // Circuit latch status ring & visual feedback
         if (l.activated) {
           ctx.beginPath();
           ctx.arc(anchor.x, anchor.baseY + 8, 22, 0, Math.PI * 2);
-          ctx.strokeStyle = 'rgba(16, 185, 129, 0.85)';
-          ctx.lineWidth = 2.2;
+          ctx.strokeStyle = 'rgba(16, 185, 129, 0.9)';
+          ctx.lineWidth = 2.4;
           ctx.stroke();
         } else if (inRange || isHovered) {
           ctx.beginPath();
           ctx.arc(anchor.x, anchor.baseY + 8, 24, 0, Math.PI * 2);
-          ctx.strokeStyle =
-            state.latchStatus === 'LOCKED' && state.mechanismAligned
-              ? 'rgba(52, 211, 153, 0.95)'
-              : 'rgba(245, 158, 11, 0.9)';
+          const ready = lane.latchStatus === 'LOCKED' && state.mechanismAligned;
+          ctx.strokeStyle = ready ? 'rgba(52, 211, 153, 0.95)' : 'rgba(245, 158, 11, 0.9)';
           ctx.lineWidth = 2.2;
           ctx.stroke();
 
-          ctx.fillStyle =
-            state.latchStatus === 'LOCKED' && state.mechanismAligned ? '#34d399' : '#fde68a';
+          ctx.fillStyle = ready ? '#34d399' : '#fde68a';
           ctx.font = '800 10px "Segoe UI", sans-serif';
           ctx.textAlign = 'center';
           ctx.fillText(
-            state.latchStatus === 'LOCKED' && state.mechanismAligned
-              ? 'LATCH READY [E / CLICK]'
-              : 'ALIGN TEMP & SWAY',
+            ready ? `LATCH ${idx + 1} READY [E / CLICK]` : `LATCH ${idx + 1}: REACH ${lane.targetTemp}°C`,
             anchor.x,
             anchor.baseY - 22
           );
@@ -440,87 +439,51 @@
       });
     }
 
-    drawCables(ctx, state) {
+    drawCables(ctx, state, yShift, isActive) {
       const segments = 90;
 
       ctx.save();
-      ctx.strokeStyle = '#cbd5e1';
-      ctx.lineWidth = 2.6;
+      ctx.strokeStyle = isActive ? '#e2e8f0' : '#94a3b8';
+      ctx.lineWidth = isActive ? 2.8 : 2.0;
       ctx.beginPath();
       for (let i = 0; i <= segments; i++) {
         const t = i / segments;
-        const p = this.getCablePoint(t, state);
+        const p = this.getCablePoint(t, state, yShift);
         if (i === 0) ctx.moveTo(p.x, p.y);
         else ctx.lineTo(p.x, p.y);
       }
       ctx.stroke();
 
       ctx.strokeStyle = '#64748b';
-      ctx.lineWidth = 1.8;
+      ctx.lineWidth = 1.6;
       ctx.beginPath();
       for (let i = 0; i <= segments; i++) {
         const t = i / segments;
-        const p = this.getCablePoint(t, state);
-        if (i === 0) ctx.moveTo(p.x, p.y + 10);
-        else ctx.lineTo(p.x, p.y + 10);
+        const p = this.getCablePoint(t, state, yShift);
+        if (i === 0) ctx.moveTo(p.x, p.y + 9);
+        else ctx.lineTo(p.x, p.y + 9);
       }
       ctx.stroke();
 
-      const markerCount = 16;
+      const markerCount = 14;
       for (let i = 0; i < markerCount; i++) {
         const tUpper = (i / markerCount + state.cablePhase) % 1;
-        const pu = this.getCablePoint(tUpper, state);
-        ctx.fillStyle = '#f59e0b';
+        const pu = this.getCablePoint(tUpper, state, yShift);
+        ctx.fillStyle = isActive ? '#f59e0b' : '#94a3b8';
         ctx.beginPath();
-        ctx.arc(pu.x, pu.y, 2.2, 0, Math.PI * 2);
-        ctx.fill();
-
-        const tLower = 1 - ((i / markerCount + state.cablePhase) % 1);
-        const pl = this.getCablePoint(tLower, state);
-        ctx.fillStyle = '#94a3b8';
-        ctx.beginPath();
-        ctx.arc(pl.x, pl.y + 10, 1.8, 0, Math.PI * 2);
+        ctx.arc(pu.x, pu.y, 2.0, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.restore();
     }
 
-    drawReturnGondola(ctx, state) {
-      const t = state.returnProgress !== undefined ? state.returnProgress : 0.85;
-      const pos = this.getCablePoint(t, state);
+    drawStations(ctx, state, yShift, laneIdx) {
+      const startPt = this.getCablePoint(0, state, yShift);
+      const endPt = this.getCablePoint(1, state, yShift);
+      const suffix = state.lanes.length > 1 ? ` L${laneIdx + 1}` : '';
 
-      ctx.save();
-      ctx.translate(pos.x, pos.y + 10);
-      ctx.scale(0.75, 0.75);
-      ctx.rotate(state.returnSwayAngle || 0);
-
-      ctx.strokeStyle = '#94a3b8';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.lineTo(0, 20);
-      ctx.stroke();
-
-      ctx.fillStyle = '#334155';
-      ctx.strokeStyle = '#64748b';
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      ctx.roundRect(-16, 20, 32, 22, 5);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = 'rgba(56, 189, 248, 0.5)';
-      ctx.fillRect(-10, 25, 8, 8);
-      ctx.fillRect(2, 25, 8, 8);
-      ctx.restore();
-    }
-
-    drawStations(ctx, state) {
-      const startPt = this.getCablePoint(0, state);
-      const endPt = this.getCablePoint(1, state);
-
-      this.drawStationTerminal(ctx, startPt.x, startPt.y, 'VALLEY', state.wheelAngle, state.gearAngle, false);
-      this.drawStationTerminal(ctx, endPt.x, endPt.y, 'SUMMIT', state.wheelAngle, state.gearAngle, true);
+      this.drawStationTerminal(ctx, startPt.x, startPt.y, `VALLEY${suffix}`, state.wheelAngle, state.gearAngle, false);
+      this.drawStationTerminal(ctx, endPt.x, endPt.y, `SUMMIT${suffix}`, state.wheelAngle, state.gearAngle, true);
     }
 
     drawStationTerminal(ctx, x, y, label, wheelAngle, gearAngle, isSummit) {
@@ -529,28 +492,17 @@
       ctx.strokeStyle = isSummit ? '#f59e0b' : '#64748b';
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.roundRect(x - 38, y - 16, 76, 58, 6);
+      ctx.roundRect(x - 34, y - 14, 68, 50, 6);
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = 'rgba(56, 189, 248, 0.35)';
-      ctx.fillRect(x - 28, y + 24, 18, 10);
-
-      ctx.fillStyle = '#0f172a';
-      ctx.fillRect(x - 24, y + 42, 48, 34);
-
-      this.drawWheel(ctx, x + 4, y + 4, 17, wheelAngle, '#f59e0b');
-      this.drawGear(ctx, x + (isSummit ? -18 : 20), y + 24, 8.5, 8, -gearAngle, '#94a3b8');
-
-      ctx.fillStyle = isSummit ? '#10b981' : '#f59e0b';
-      ctx.beginPath();
-      ctx.arc(x - 28, y - 10, 3, 0, Math.PI * 2);
-      ctx.fill();
+      this.drawWheel(ctx, x + 4, y + 4, 14, wheelAngle, '#f59e0b');
+      this.drawGear(ctx, x + (isSummit ? -16 : 18), y + 20, 7.5, 8, -gearAngle, '#94a3b8');
 
       ctx.fillStyle = isSummit ? '#fbbf24' : '#cbd5e1';
-      ctx.font = '800 10px "Segoe UI", sans-serif';
+      ctx.font = '800 9px "Segoe UI", sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(label, x, y - 22);
+      ctx.fillText(label, x, y - 19);
       ctx.restore();
     }
 
@@ -559,13 +511,13 @@
       ctx.translate(cx, cy);
       ctx.rotate(angle);
       ctx.strokeStyle = rimColor;
-      ctx.lineWidth = 2.5;
+      ctx.lineWidth = 2.4;
       ctx.beginPath();
       ctx.arc(0, 0, r, 0, Math.PI * 2);
       ctx.stroke();
 
       ctx.strokeStyle = '#cbd5e1';
-      ctx.lineWidth = 1.4;
+      ctx.lineWidth = 1.3;
       for (let i = 0; i < 4; i++) {
         const a = (i * Math.PI) / 4;
         ctx.beginPath();
@@ -575,7 +527,7 @@
       }
       ctx.fillStyle = '#f8fafc';
       ctx.beginPath();
-      ctx.arc(0, 0, 2.5, 0, Math.PI * 2);
+      ctx.arc(0, 0, 2.2, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
@@ -587,7 +539,6 @@
       const m = state.mirror;
 
       ctx.save();
-      // Heliostat support mast
       ctx.strokeStyle = '#64748b';
       ctx.lineWidth = 4;
       ctx.beginPath();
@@ -595,44 +546,38 @@
       ctx.lineTo(pos.x, mastTopY);
       ctx.stroke();
 
-      // Base pedestal
       ctx.fillStyle = '#1e293b';
       ctx.fillRect(pos.x - 14, pos.y + 14, 28, 8);
 
-      // Reflected solar beam toward gondola when focused (45° or 90°)
-      if (m.heatEffect > 0 && !m.rotating) {
-        const gPos = this.getCablePoint(state.progress, state);
+      // Reflected solar beam toward Lane 1 (45°/90°) or Lane 2 (225°/90°)
+      if ((m.heatEffectLane1 > 0 || m.heatEffectLane2 > 0) && !m.rotating) {
+        const targetLane = m.heatEffectLane2 > m.heatEffectLane1 && state.lanes[1] ? state.lanes[1] : state.lanes[0];
+        const gPos = this.getCablePoint(targetLane.progress, state, targetLane.yShift);
         const beamGrad = ctx.createLinearGradient(pos.x, mastTopY, gPos.x, gPos.y);
-        beamGrad.addColorStop(0, `rgba(253, 224, 71, ${m.heatEffect > 8 ? 0.36 : 0.2})`);
+        beamGrad.addColorStop(0, 'rgba(253, 224, 71, 0.34)');
         beamGrad.addColorStop(1, 'rgba(253, 224, 71, 0)');
         ctx.strokeStyle = beamGrad;
-        ctx.lineWidth = m.heatEffect > 8 ? 14 : 8;
+        ctx.lineWidth = 12;
         ctx.beginPath();
         ctx.moveTo(pos.x, mastTopY);
         ctx.lineTo(gPos.x, gPos.y);
         ctx.stroke();
       }
 
-      // Rotating mirror panel (rotates smoothly in 45° steps)
       ctx.save();
       ctx.translate(pos.x, mastTopY);
       ctx.rotate((m.angle * Math.PI) / 180);
-
-      // Backing frame
       ctx.fillStyle = '#334155';
       ctx.fillRect(-22, -4, 44, 6);
-      // Reflective glass surface
-      ctx.fillStyle = m.heatEffect > 0 ? '#fef08a' : '#7dd3fc';
+      ctx.fillStyle = m.heatEffectLane1 > 0 || m.heatEffectLane2 > 0 ? '#fef08a' : '#7dd3fc';
       ctx.fillRect(-20, -7, 40, 3.5);
       ctx.restore();
 
-      // Pivot hub
       ctx.fillStyle = '#f59e0b';
       ctx.beginPath();
       ctx.arc(pos.x, mastTopY, 4.5, 0, Math.PI * 2);
       ctx.fill();
 
-      // Hover ring & angle label
       if (this.hoveredMirror) {
         ctx.strokeStyle = 'rgba(245, 158, 11, 0.9)';
         ctx.lineWidth = 2;
@@ -646,44 +591,27 @@
       ctx.textAlign = 'center';
       ctx.fillText(`MIRROR: ${Math.round(m.angle)}°`, pos.x, mastTopY - 26);
 
-      if (m.heatEffect !== 0) {
-        ctx.fillStyle = m.heatEffect > 0 ? '#fbbf24' : '#38bdf8';
-        ctx.font = '700 9px "Segoe UI", sans-serif';
-        ctx.fillText(
-          m.heatEffect > 0 ? `☀ +${m.heatEffect}°C/s` : `❄ ${m.heatEffect}°C/s`,
-          pos.x,
-          mastTopY - 38
-        );
-      }
-
       ctx.restore();
     }
 
-    drawGondola(ctx, state) {
-      const pos = this.getCablePoint(state.progress, state);
-      const cableAngle = this.getCableAngle(state.progress, state);
+    drawGondola(ctx, state, lane, isActive) {
+      const pos = this.getCablePoint(lane.progress, state, lane.yShift);
+      const cableAngle = this.getCableAngle(lane.progress, state, lane.yShift);
 
       ctx.save();
       ctx.translate(pos.x, pos.y);
 
       const latchColor =
-        state.latchStatus === 'LOCKED'
+        lane.latchStatus === 'LOCKED'
           ? '#10b981'
-          : state.latchStatus === 'STRAINED'
+          : lane.latchStatus === 'STRAINED'
           ? '#f59e0b'
           : '#ef4444';
 
       ctx.save();
       ctx.rotate(cableAngle);
 
-      if (state.thermalInput !== 0) {
-        ctx.fillStyle = state.thermalInput > 0 ? 'rgba(249, 115, 22, 0.35)' : 'rgba(56, 189, 248, 0.35)';
-        ctx.beginPath();
-        ctx.arc(0, 2, 18, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      const bend = state.latchStatus === 'UNLATCHED' ? 7 : state.latchStatus === 'STRAINED' ? 2.5 : 0;
+      const bend = lane.latchStatus === 'UNLATCHED' ? 7 : lane.latchStatus === 'STRAINED' ? 2.5 : 0;
       ctx.strokeStyle = '#94a3b8';
       ctx.lineWidth = 3.5;
       ctx.beginPath();
@@ -704,30 +632,37 @@
       ctx.fill();
       ctx.restore();
 
-      ctx.rotate(state.swayAngle);
+      ctx.rotate(lane.swayAngle);
       ctx.strokeStyle = '#cbd5e1';
       ctx.lineWidth = 3;
       ctx.beginPath();
       ctx.moveTo(0, 4);
-      ctx.lineTo(0, 24);
+      ctx.lineTo(0, 22);
       ctx.stroke();
 
-      ctx.fillStyle = '#1e293b';
-      ctx.strokeStyle = '#f59e0b';
-      ctx.lineWidth = 2;
+      ctx.fillStyle = isActive ? '#1e293b' : '#0f172a';
+      ctx.strokeStyle = isActive ? '#f59e0b' : '#64748b';
+      ctx.lineWidth = isActive ? 2.2 : 1.5;
       ctx.beginPath();
-      ctx.roundRect(-21, 24, 42, 30, 7);
+      ctx.roundRect(-20, 22, 40, 28, 7);
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = '#f59e0b';
-      ctx.fillRect(-16, 22, 32, 3.5);
+      ctx.fillStyle = isActive ? '#f59e0b' : '#64748b';
+      ctx.fillRect(-15, 20, 30, 3);
 
       ctx.fillStyle = '#38bdf8';
       ctx.beginPath();
-      ctx.roundRect(-15, 30, 12, 11, 2);
-      ctx.roundRect(3, 30, 12, 11, 2);
+      ctx.roundRect(-14, 27, 11, 10, 2);
+      ctx.roundRect(3, 27, 11, 10, 2);
       ctx.fill();
+
+      if (state.lanes.length > 1) {
+        ctx.fillStyle = isActive ? '#fde047' : '#94a3b8';
+        ctx.font = '800 9px "Segoe UI", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(`L${lane.id}`, 0, 62);
+      }
 
       ctx.restore();
     }
@@ -736,7 +671,7 @@
       if (!state.sparks || state.sparks.length === 0) return;
       ctx.save();
       state.sparks.forEach((sp) => {
-        const anchor = this.getCablePoint(sp.tPos, state);
+        const anchor = this.getCablePoint(sp.tPos, state, sp.yShift || 0);
         ctx.globalAlpha = Math.max(0, sp.life / sp.maxLife);
         ctx.fillStyle = sp.color || '#fde047';
         ctx.beginPath();
@@ -746,18 +681,15 @@
       ctx.restore();
     }
 
-    /**
-     * Renders the live Bimetallic Thermal Strip, Connecting Rod, Gear & Circuit Latch cutaway.
-     */
     drawBimetallicInspector(ctx, state) {
-      const boxW = 264;
-      const boxH = 124;
+      const boxW = 276;
+      const boxH = state.lanes.length > 1 ? 186 : 122;
       const x = 18;
       const y = 92;
 
       ctx.save();
       ctx.fillStyle = 'rgba(11, 19, 34, 0.88)';
-      ctx.strokeStyle = state.circuitClosed ? 'rgba(16, 185, 129, 0.55)' : 'rgba(239, 68, 68, 0.7)';
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.4)';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.roundRect(x, y, boxW, boxH, 10);
@@ -766,71 +698,70 @@
 
       ctx.fillStyle = '#94a3b8';
       ctx.font = '800 10px "Segoe UI", sans-serif';
-      ctx.fillText('BIMETALLIC STRIP & GEAR LATCH', x + 12, y + 17);
+      ctx.fillText('BIMETALLIC STRIPS & GEAR LATCHES', x + 12, y + 17);
 
-      const anchorX = x + 26;
-      const anchorY = y + 58;
-      ctx.fillStyle = '#475569';
-      ctx.fillRect(anchorX - 10, anchorY - 12, 12, 24);
+      state.lanes.forEach((lane, idx) => {
+        const rowY = y + 48 + idx * 66;
+        const isActive = idx === state.activeLaneIndex;
+        const anchorX = x + 28;
+        const stripLen = 104;
 
-      const stripLen = 104;
-      const targetRad = (state.targetAngle * Math.PI) / 180;
-      const targetTipX = anchorX + Math.cos(targetRad) * stripLen;
-      const targetTipY = anchorY + Math.sin(targetRad) * stripLen;
+        ctx.fillStyle = isActive ? '#fde047' : '#94a3b8';
+        ctx.font = '800 9px "Segoe UI", sans-serif';
+        ctx.fillText(`L${lane.id}${isActive ? ' [ACTIVE]' : ''}`, x + 12, rowY - 14);
 
-      ctx.strokeStyle = 'rgba(16, 185, 129, 0.55)';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(targetTipX + 6, targetTipY, 7, 0, Math.PI * 2);
-      ctx.stroke();
+        ctx.fillStyle = '#475569';
+        ctx.fillRect(anchorX - 8, rowY - 10, 10, 20);
 
-      const rad = (state.bendingAngle * Math.PI) / 180;
-      const tipX = anchorX + Math.cos(rad) * stripLen;
-      const tipY = anchorY + Math.sin(rad) * stripLen;
-      const ctrlX = anchorX + stripLen * 0.5;
-      const ctrlY = anchorY + Math.sin(rad) * stripLen * 0.28;
+        const targetRad = (lane.targetAngle * Math.PI) / 180;
+        const targetTipX = anchorX + Math.cos(targetRad) * stripLen;
+        const targetTipY = rowY + Math.sin(targetRad) * stripLen;
+        ctx.strokeStyle = 'rgba(16, 185, 129, 0.55)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(targetTipX + 6, targetTipY, 6, 0, Math.PI * 2);
+        ctx.stroke();
 
-      ctx.strokeStyle = '#94a3b8';
-      ctx.lineWidth = 4.5;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(anchorX, anchorY - 2.5);
-      ctx.quadraticCurveTo(ctrlX, ctrlY - 2.5, tipX, tipY - 2.5);
-      ctx.stroke();
+        const rad = (lane.bendingAngle * Math.PI) / 180;
+        const tipX = anchorX + Math.cos(rad) * stripLen;
+        const tipY = rowY + Math.sin(rad) * stripLen;
+        const ctrlX = anchorX + stripLen * 0.5;
+        const ctrlY = rowY + Math.sin(rad) * stripLen * 0.28;
 
-      ctx.strokeStyle = '#f59e0b';
-      ctx.lineWidth = 4.5;
-      ctx.beginPath();
-      ctx.moveTo(anchorX, anchorY + 2.5);
-      ctx.quadraticCurveTo(ctrlX, ctrlY + 2.5, tipX, tipY + 2.5);
-      ctx.stroke();
+        ctx.strokeStyle = '#94a3b8';
+        ctx.lineWidth = 4;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(anchorX, rowY - 2);
+        ctx.quadraticCurveTo(ctrlX, ctrlY - 2, tipX, tipY - 2);
+        ctx.stroke();
 
-      // Connecting rod from strip tip to driven mechanical gear
-      const gearX = x + 216;
-      const gearY = y + 60;
-      ctx.strokeStyle = '#cbd5e1';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(tipX, tipY);
-      ctx.lineTo(gearX, gearY);
-      ctx.stroke();
+        ctx.strokeStyle = '#f59e0b';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(anchorX, rowY + 2);
+        ctx.quadraticCurveTo(ctrlX, ctrlY + 2, tipX, tipY + 2);
+        ctx.stroke();
 
-      this.drawGear(ctx, gearX, gearY, 13, 10, state.gearAngle, state.circuitClosed ? '#10b981' : '#ef4444');
+        const gearX = x + 226;
+        const gearY = rowY;
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(tipX, tipY);
+        ctx.lineTo(gearX, gearY);
+        ctx.stroke();
 
-      ctx.fillStyle = state.circuitClosed ? '#34d399' : '#ef4444';
-      ctx.beginPath();
-      ctx.arc(tipX, tipY, 4, 0, Math.PI * 2);
-      ctx.fill();
+        this.drawGear(ctx, gearX, gearY, 11, 8, state.gearAngle, lane.circuitClosed ? '#10b981' : '#ef4444');
 
-      ctx.fillStyle = '#e2e8f0';
-      ctx.font = '700 10px "Cascadia Code", monospace';
-      ctx.fillText(
-        `ANGLE: ${state.bendingAngle >= 0 ? '+' : ''}${state.bendingAngle.toFixed(1)}°  TGT: ${state.targetAngle >= 0 ? '+' : ''}${state.targetAngle.toFixed(1)}°`,
-        x + 12,
-        y + 108
-      );
-      ctx.fillStyle = state.circuitClosed ? '#34d399' : '#f87171';
-      ctx.fillText(state.circuitClosed ? 'CLOSED' : 'OPEN', x + 206, y + 17);
+        ctx.fillStyle = '#e2e8f0';
+        ctx.font = '700 9.5px "Cascadia Code", monospace';
+        ctx.fillText(
+          `${lane.temperature.toFixed(1)}°C / TGT ${lane.targetTemp}°C (${lane.bendingAngle >= 0 ? '+' : ''}${lane.bendingAngle.toFixed(1)}°)`,
+          x + 12,
+          rowY + 26
+        );
+      });
 
       ctx.restore();
     }
@@ -863,6 +794,36 @@
         x + 12,
         y + 42
       );
+      ctx.restore();
+    }
+
+    drawGuidedHint(ctx, w, state) {
+      const lane = state.lanes[0];
+      const latch = state.latches[0];
+      let msg = 'STEP 1: Heat [W] or Cool [S] the strip to 22°C (±4.5°C)';
+      if (lane.latchStatus === 'LOCKED' && Math.abs(lane.progress - latch.pos) > 0.22) {
+        msg = 'STEP 2: Drive gondola [D / →] to the pylon latch!';
+      } else if (lane.latchStatus === 'LOCKED') {
+        msg = 'STEP 3: Press [E] or click the pylon latch to engage & complete Level 1!';
+      }
+
+      ctx.save();
+      ctx.font = '700 12px "Segoe UI", sans-serif';
+      const textW = ctx.measureText(msg).width + 28;
+      const x = (w - textW) * 0.5;
+      const y = 92;
+
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+      ctx.strokeStyle = 'rgba(245, 158, 11, 0.65)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(x, y, textW, 30, 8);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#fde68a';
+      ctx.textAlign = 'center';
+      ctx.fillText(msg, w * 0.5, y + 19);
       ctx.restore();
     }
 
