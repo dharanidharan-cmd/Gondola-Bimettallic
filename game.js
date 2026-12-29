@@ -39,6 +39,7 @@
       this.hudLevel = document.getElementById('hud-level');
       this.hudTimer = document.getElementById('hud-timer');
       this.hudTempVal = document.getElementById('hud-temp-val');
+      this.hudTempSafe = document.getElementById('hud-temp-safe');
       this.hudTempNeedle = document.getElementById('hud-temp-needle');
       this.hudLatchDot = document.getElementById('hud-latch-dot');
       this.hudLatchText = document.getElementById('hud-latch-text');
@@ -58,12 +59,14 @@
       this.btnResultRetry = document.getElementById('btn-result-retry');
       this.btnResultMenu = document.getElementById('btn-result-menu');
 
+      this.heatPower = 1;
       this.ctrlBtns = {
         rev: document.getElementById('ctrl-rev'),
         brake: document.getElementById('ctrl-brake'),
         fwd: document.getElementById('ctrl-fwd'),
         cool: document.getElementById('ctrl-cool'),
-        heat: document.getElementById('ctrl-heat')
+        heat: document.getElementById('ctrl-heat'),
+        power: document.getElementById('ctrl-power')
       };
     }
 
@@ -144,6 +147,10 @@
           this.togglePause();
           return;
         }
+        if (e.code === 'KeyQ' && this.mode === 'PLAYING') {
+          this.toggleHeatPower();
+          return;
+        }
         if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(e.key)) {
           if (this.mode === 'PLAYING') e.preventDefault();
         }
@@ -154,8 +161,33 @@
         this.keys.delete(e.code);
       });
 
+      // Canvas sheave hover & click interaction
+      this.canvas.addEventListener('pointermove', (e) => {
+        if (this.mode !== 'PLAYING') {
+          this.renderer.hoveredSheave = -1;
+          this.canvas.style.cursor = 'default';
+          return;
+        }
+        const rect = this.canvas.getBoundingClientRect();
+        const idx = this.renderer.hitTestSheave(e.clientX - rect.left, e.clientY - rect.top, this.sim.state);
+        this.renderer.hoveredSheave = idx;
+        this.canvas.style.cursor = idx >= 0 ? 'pointer' : 'default';
+      });
+
+      this.canvas.addEventListener('pointerdown', (e) => {
+        if (this.mode !== 'PLAYING') return;
+        const rect = this.canvas.getBoundingClientRect();
+        const idx = this.renderer.hitTestSheave(e.clientX - rect.left, e.clientY - rect.top, this.sim.state);
+        if (idx >= 0) {
+          this.sim.interactSheave(idx);
+        }
+      });
+
+      this.ctrlBtns.power.addEventListener('click', () => this.toggleHeatPower());
+
       // Touch / Mouse control deck buttons
-      Object.entries(this.ctrlBtns).forEach(([key, btn]) => {
+      ['rev', 'brake', 'fwd', 'cool', 'heat'].forEach((key) => {
+        const btn = this.ctrlBtns[key];
         const setActive = (val) => {
           this.pointerControls[key] = val;
         };
@@ -254,6 +286,13 @@
       }
     }
 
+    toggleHeatPower() {
+      this.sound.playClick();
+      this.heatPower = this.heatPower === 1 ? 2 : 1;
+      this.ctrlBtns.power.textContent = `${this.heatPower}x PWR`;
+      this.ctrlBtns.power.classList.toggle('active', this.heatPower === 2);
+    }
+
     readInputs() {
       const fwd = this.keys.has('KeyD') || this.keys.has('ArrowRight') || this.pointerControls.fwd;
       const rev = this.keys.has('KeyA') || this.keys.has('ArrowLeft') || this.pointerControls.rev;
@@ -270,7 +309,8 @@
       this.sim.setControls({
         driveInput: (fwd ? 1 : 0) - (rev ? 1 : 0),
         thermalInput: (heat ? 1 : 0) - (cool ? 1 : 0),
-        braking
+        braking,
+        heatPower: this.heatPower
       });
     }
 
@@ -285,13 +325,19 @@
       this.hudTimer.textContent = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
       this.hudTimer.style.color = totalSec <= 15 ? '#f87171' : '#f1f5f9';
 
-      // Temperature & needle (-35°C..75°C mapped to 0%..100%)
-      this.hudTempVal.textContent = `${s.temperature.toFixed(1)}°C`;
-      const tempPct = ((s.temperature + 35) / 110) * 100;
+      // Temperature & needle (-30°C..80°C mapped to 0%..100%)
+      const span = s.maxTemp - s.minTemp;
+      this.hudTempVal.textContent = `${s.temperature.toFixed(1)}°C / ${s.targetTemp}°C`;
+      const tempPct = ((s.temperature - s.minTemp) / span) * 100;
       this.hudTempNeedle.style.left = `${Math.max(2, Math.min(98, tempPct))}%`;
 
-      // Latch status
-      this.hudLatchText.textContent = s.latchStatus;
+      const safeLeft = ((s.targetTemp - s.tempTolerance - s.minTemp) / span) * 100;
+      const safeWidth = ((s.tempTolerance * 2) / span) * 100;
+      this.hudTempSafe.style.left = `${Math.max(0, safeLeft)}%`;
+      this.hudTempSafe.style.width = `${Math.min(100, safeWidth)}%`;
+
+      // Latch status + live bending angle
+      this.hudLatchText.textContent = `${s.latchStatus} (${s.bendingAngle >= 0 ? '+' : ''}${s.bendingAngle.toFixed(1)}°)`;
       this.hudLatchDot.className = `status-dot ${s.latchStatus.toLowerCase()}`;
 
       // Cable stability
@@ -366,7 +412,7 @@
         s.swayAngle = Math.sin(s.elapsed * 1.4) * 0.03;
       }
 
-      this.renderer.render(this.sim.state, dt);
+      this.renderer.render(this.sim.state, dt, this.mode === 'PLAYING');
       requestAnimationFrame((t) => this.loop(t));
     }
   }

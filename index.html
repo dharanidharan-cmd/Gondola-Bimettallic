@@ -28,11 +28,11 @@
       <div class="hud-group hud-center">
         <div class="hud-card temp-card">
           <div class="hud-row">
-            <span class="hud-label">BIMETALLIC TEMP</span>
-            <span id="hud-temp-val" class="hud-value mono">18.0°C</span>
+            <span class="hud-label">TEMP (-30..80°C)</span>
+            <span id="hud-temp-val" class="hud-value mono">20.0°C</span>
           </div>
           <div class="gauge-track temp-track">
-            <div class="temp-safe-zone" title="Optimal Bimetallic Latch Zone (-10°C to 45°C)"></div>
+            <div id="hud-temp-safe" class="temp-safe-zone" title="Target Bimetallic Threshold"></div>
             <div id="hud-temp-needle" class="gauge-needle"></div>
           </div>
         </div>
@@ -77,6 +77,7 @@
         <span class="deck-title">THERMAL REGULATOR [W / S]</span>
         <div class="deck-buttons">
           <button id="ctrl-cool" class="ctrl-btn cool" title="Vent / Cool Strip (S / Down)">❄ COOL</button>
+          <button id="ctrl-power" class="ctrl-btn" title="Toggle Thermal Power (Q)">1x PWR</button>
           <button id="ctrl-heat" class="ctrl-btn heat" title="Engage Heater (W / Up)">🔥 HEAT</button>
         </div>
       </div>
