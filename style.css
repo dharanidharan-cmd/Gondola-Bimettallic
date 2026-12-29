@@ -218,6 +218,12 @@ body {
   transform: translateY(-1px);
 }
 
+.volume-slider {
+  width: 74px;
+  accent-color: var(--accent-brass);
+  cursor: pointer;
+}
+
 /* ==================== CONTROL DECK ==================== */
 .control-deck {
   position: absolute;

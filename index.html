@@ -28,8 +28,8 @@
       <div class="hud-group hud-center">
         <div class="hud-card temp-card">
           <div class="hud-row">
-            <span class="hud-label">TEMP (-30..80°C)</span>
-            <span id="hud-temp-val" class="hud-value mono">20.0°C</span>
+            <span class="hud-label">TEMP / TARGET</span>
+            <span id="hud-temp-val" class="hud-value mono">20.0°C / 22°C</span>
           </div>
           <div class="gauge-track temp-track">
             <div id="hud-temp-safe" class="temp-safe-zone" title="Target Bimetallic Threshold"></div>
@@ -38,18 +38,18 @@
         </div>
 
         <div class="hud-card latch-card">
-          <span class="hud-label">LATCH STATUS</span>
+          <span class="hud-label">LATCH &amp; ANGLE</span>
           <div class="latch-indicator-row">
             <span id="hud-latch-dot" class="status-dot locked"></span>
-            <span id="hud-latch-text" class="hud-value">LOCKED</span>
+            <span id="hud-latch-text" class="hud-value">LOCKED (+0.0°)</span>
           </div>
-          <span id="hud-relays" class="hud-label" style="margin-top: 3px; color: #38bdf8;">RELAYS: 0 / 2</span>
+          <span id="hud-relays" class="hud-label" style="margin-top: 3px; color: #38bdf8;">RELAYS: 0 / 1 · M1: 0°</span>
         </div>
 
         <div class="hud-card stability-card">
           <div class="hud-row">
-            <span class="hud-label">CABLE STABILITY</span>
-            <span id="hud-stability-val" class="hud-value mono">100%</span>
+            <span class="hud-label">STABILITY &amp; WIND</span>
+            <span id="hud-stability-val" class="hud-value mono">100% · → 8km/h</span>
           </div>
           <div class="gauge-track">
             <div id="hud-stability-fill" class="gauge-fill stability-fill" style="width: 100%"></div>
@@ -58,7 +58,9 @@
       </div>
 
       <div class="hud-group hud-right">
+        <input id="hud-volume" class="volume-slider" type="range" min="0" max="100" value="70" title="Master Volume" aria-label="Master Volume" />
         <button id="btn-mute" class="icon-btn" title="Toggle Sound" aria-label="Toggle Sound">🔊</button>
+        <button id="btn-restart" class="icon-btn" title="Restart Level" aria-label="Restart Level">↻</button>
         <button id="btn-pause" class="icon-btn" title="Pause (Esc)" aria-label="Pause Game">⏸</button>
       </div>
     </header>

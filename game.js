@@ -52,7 +52,9 @@
 
       this.levelGrid = document.getElementById('level-grid');
       this.btnMute = document.getElementById('btn-mute');
+      this.btnRestart = document.getElementById('btn-restart');
       this.btnPause = document.getElementById('btn-pause');
+      this.hudVolume = document.getElementById('hud-volume');
       this.btnContinue = document.getElementById('btn-continue');
 
       this.resultBadge = document.getElementById('result-badge');
@@ -124,10 +126,23 @@
         this.mainMenu.classList.remove('hidden');
       });
 
-      // HUD buttons
+      // HUD buttons & audio unlock
+      this.hudVolume.addEventListener('input', (e) => {
+        this.sound.init();
+        this.sound.setVolume(Number(e.target.value) / 100);
+      });
+
       this.btnMute.addEventListener('click', () => {
+        this.sound.init();
         const muted = this.sound.toggleMute();
         this.btnMute.textContent = muted ? '🔇' : '🔊';
+      });
+
+      this.btnRestart.addEventListener('click', () => {
+        this.sound.playClick();
+        if (this.mode === 'PLAYING' || this.mode === 'PAUSED') {
+          this.startLevel(this.currentLevelIndex);
+        }
       });
 
       this.btnPause.addEventListener('click', () => this.togglePause());
@@ -377,11 +392,14 @@
     togglePause() {
       if (this.mode === 'PLAYING') {
         this.mode = 'PAUSED';
+        this.sound.updateContinuous(false, 0, 0);
         this.resultBadge.textContent = 'SYSTEM PAUSED';
-        this.resultTitle.textContent = 'TRAMWAY HALTED';
-        this.resultMessage.textContent = 'Operations suspended. Resume when ready.';
+        this.resultTitle.textContent = 'TRAMWAY PAUSED';
+        this.resultMessage.textContent = 'Timers, physics, and audio paused. Resume or restart sector.';
         this.resultStats.innerHTML = '';
         this.btnResultPrimary.textContent = 'RESUME';
+        this.btnResultPrimary.classList.remove('hidden');
+        this.btnResultRetry.textContent = 'RESTART';
         this.btnResultRetry.classList.remove('hidden');
         this.resultScreen.classList.remove('hidden');
       } else if (this.mode === 'PAUSED') {
@@ -441,15 +459,18 @@
       this.hudTempSafe.style.left = `${Math.max(0, safeLeft)}%`;
       this.hudTempSafe.style.width = `${Math.min(100, safeWidth)}%`;
 
-      // Latch status + live bending angle + activated relay latches
+      // Latch status + live bending angle + activated relay latches + mirror angle
       this.hudLatchText.textContent = `${lane.latchStatus} (${lane.bendingAngle >= 0 ? '+' : ''}${lane.bendingAngle.toFixed(1)}°)`;
       this.hudLatchDot.className = `status-dot ${lane.latchStatus.toLowerCase()}`;
       const activated = s.latches.filter((l) => l.activated).length;
-      this.hudRelays.textContent = `RELAYS: ${activated} / ${s.latches.length}`;
+      const mirrorStr = s.mirrors.map((m, idx) => `M${idx + 1}:${m.targetAngle}°`).join(' ');
+      this.hudRelays.textContent = `LATCHES: ${activated}/${s.latches.length} · ${mirrorStr}`;
 
-      // Cable stability
+      // Cable stability & wind intensity
       const stab = Math.round(s.stability);
-      this.hudStabilityVal.textContent = `${stab}%`;
+      const kmh = Math.round(s.activeWind * 42);
+      const arrow = s.windDirection > 0 ? '→' : '←';
+      this.hudStabilityVal.textContent = `${stab}% · ${arrow}${kmh}km/h`;
       this.hudStabilityFill.style.width = `${stab}%`;
       this.hudStabilityFill.style.background =
         stab > 50
@@ -488,36 +509,60 @@
     showOutcome() {
       const s = this.sim.state;
       this.mode = 'RESULT';
+      this.sound.updateContinuous(false, 0, 0);
+
+      const activated = s.latches.filter((l) => l.activated).length;
+      const thresholds = s.lanes.map((ln) => `${ln.temperature.toFixed(0)}°/${ln.targetTemp}°C`).join(' · ');
 
       if (s.outcome === 'WIN') {
         const stars = s.stability >= 80 && s.timeRemaining >= 20 ? 3 : s.stability >= 50 ? 2 : 1;
-        const score = Math.round(s.stability * 10 + s.timeRemaining * 15);
+        const score = Math.round(s.stability * 10 + s.timeRemaining * 15 + activated * 250);
         this.saveProgress(s.level.id, stars, score);
 
-        this.resultBadge.textContent = `LEVEL ${s.level.id} CLEARED`;
-        this.resultTitle.textContent = 'ALL LATCHES ENGAGED';
-        this.resultMessage.textContent = `${s.level.name} complete — Score: ${score} (${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}).`;
-        this.btnResultPrimary.textContent =
-          this.currentLevelIndex < LEVELS.length - 1 ? 'CONTINUE' : 'REPLAY LEVEL 1';
+        const isFinal = this.currentLevelIndex === LEVELS.length - 1;
+        if (isFinal) {
+          this.sound.playWin(true);
+          const totalScore = Object.values(this.progressData.bestScores).reduce((a, b) => a + b, 0);
+          this.resultBadge.textContent = 'CAMPAIGN COMPLETE';
+          this.resultTitle.textContent = 'FINAL VICTORY';
+          this.resultMessage.textContent = `All 3 alpine tramway sectors mastered! Total Campaign Score: ${totalScore}`;
+          this.btnResultPrimary.textContent = 'PLAY AGAIN (LVL 1)';
+        } else {
+          this.resultBadge.textContent = `LEVEL ${s.level.id} COMPLETED`;
+          this.resultTitle.textContent = 'LEVEL COMPLETED';
+          this.resultMessage.textContent = `${s.level.name} cleared (${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}).`;
+          this.btnResultPrimary.textContent = 'CONTINUE';
+        }
+        this.btnResultPrimary.classList.remove('hidden');
+        this.btnResultRetry.textContent = 'RESTART';
       } else {
-        this.resultBadge.textContent = 'EMERGENCY ALERT';
-        this.resultTitle.textContent =
-          s.outcome === 'FAIL_STABILITY' ? 'CABLE STABILITY LOST' : 'STORM TIMER EXPIRED';
-        this.resultMessage.textContent =
-          s.outcome === 'FAIL_STABILITY'
-            ? 'Excessive cable shock or unlatched slipping damaged the tramway.'
-            : 'The alpine blizzard closed the summit station before arrival.';
-        this.btnResultPrimary.textContent = 'RETRY SECTOR';
+        const isGameOver = s.outcome === 'FAIL_STABILITY';
+        this.resultBadge.textContent = isGameOver ? 'GAME OVER' : 'LEVEL FAILED';
+        this.resultTitle.textContent = isGameOver ? 'GAME OVER' : 'LEVEL FAILED';
+        this.resultMessage.textContent = isGameOver
+          ? 'Cable stability dropped to 0%. The aerial tramway suffered mechanical failure.'
+          : 'Storm timer expired before all circuit latches were engaged.';
+        this.btnResultPrimary.textContent = 'RESTART';
+        this.btnResultRetry.textContent = 'RESTART';
+        this.btnResultPrimary.classList.add('hidden');
       }
 
       this.resultStats.innerHTML = `
         <div class="stat-box">
-          <div class="stat-lbl">STABILITY</div>
-          <div class="stat-val">${Math.round(s.stability)}%</div>
+          <div class="stat-lbl">LATCHES</div>
+          <div class="stat-val">${activated} / ${s.latches.length}</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-lbl">THRESHOLDS</div>
+          <div class="stat-val" style="font-size:12px;">${thresholds}</div>
         </div>
         <div class="stat-box">
           <div class="stat-lbl">TIME LEFT</div>
           <div class="stat-val">${Math.ceil(s.timeRemaining)}s</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-lbl">LEVEL SCORE</div>
+          <div class="stat-val">${s.outcome === 'WIN' ? Math.round(s.stability * 10 + s.timeRemaining * 15 + activated * 250) : 0}</div>
         </div>
       `;
 
@@ -532,18 +577,26 @@
         this.readInputs();
         this.sim.update(dt);
         this.syncHud();
+        const lane = this.sim.getActiveLane();
+        this.sound.updateContinuous(true, this.sim.state.activeWind, lane.velocity);
         if (this.sim.state.outcome) {
           this.showOutcome();
         }
-      } else if (this.mode === 'MENU') {
-        // Gentle idle animation on the main menu background
-        const s = this.sim.state;
-        s.elapsed += dt;
-        s.wheelAngle += 0.55 * dt;
-        s.swayAngle = Math.sin(s.elapsed * 1.4) * 0.03;
+      } else {
+        this.sound.updateContinuous(false, 0, 0);
+        if (this.mode === 'MENU') {
+          const s = this.sim.state;
+          s.elapsed += dt;
+          s.wheelAngle += 0.55 * dt;
+          s.lanes.forEach((ln) => {
+            ln.swayAngle = Math.sin(s.elapsed * 1.4) * 0.03;
+          });
+        }
       }
 
-      this.renderer.render(this.sim.state, dt, this.mode === 'PLAYING');
+      // Freeze animations when PAUSED or RESULT by passing dt = 0
+      const renderDt = this.mode === 'PAUSED' || this.mode === 'RESULT' ? 0 : dt;
+      this.renderer.render(this.sim.state, renderDt, this.mode === 'PLAYING');
       requestAnimationFrame((t) => this.loop(t));
     }
   }
