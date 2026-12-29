@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gondola Bimetallic — Alpine Tramway Strategy</title>
+  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="app">
+    <!-- Responsive HTML5 Canvas -->
+    <canvas id="game-canvas" aria-label="Gondola Bimetallic Mountain Tramway"></canvas>
+
+    <!-- Professional In-Game HUD -->
+    <header id="hud" class="hud hidden" aria-label="Tramway Telemetry HUD">
+      <div class="hud-group hud-left">
+        <div class="hud-card level-card">
+          <span class="hud-label">CURRENT LEVEL</span>
+          <span id="hud-level" class="hud-value">LVL 1 · Frostbite Ridge</span>
+        </div>
+        <div class="hud-card timer-card">
+          <span class="hud-label">STORM TIMER</span>
+          <span id="hud-timer" class="hud-value mono">01:30</span>
+        </div>
+      </div>
+
+      <div class="hud-group hud-center">
+        <div class="hud-card temp-card">
+          <div class="hud-row">
+            <span class="hud-label">BIMETALLIC TEMP</span>
+            <span id="hud-temp-val" class="hud-value mono">18.0°C</span>
+          </div>
+          <div class="gauge-track temp-track">
+            <div class="temp-safe-zone" title="Optimal Bimetallic Latch Zone (-10°C to 45°C)"></div>
+            <div id="hud-temp-needle" class="gauge-needle"></div>
+          </div>
+        </div>
+
+        <div class="hud-card latch-card">
+          <span class="hud-label">LATCH STATUS</span>
+          <div class="latch-indicator-row">
+            <span id="hud-latch-dot" class="status-dot locked"></span>
+            <span id="hud-latch-text" class="hud-value">LOCKED</span>
+          </div>
+        </div>
+
+        <div class="hud-card stability-card">
+          <div class="hud-row">
+            <span class="hud-label">CABLE STABILITY</span>
+            <span id="hud-stability-val" class="hud-value mono">100%</span>
+          </div>
+          <div class="gauge-track">
+            <div id="hud-stability-fill" class="gauge-fill stability-fill" style="width: 100%"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="hud-group hud-right">
+        <button id="btn-mute" class="icon-btn" title="Toggle Sound" aria-label="Toggle Sound">🔊</button>
+        <button id="btn-pause" class="icon-btn" title="Pause (Esc)" aria-label="Pause Game">⏸</button>
+      </div>
+    </header>
+
+    <!-- Bottom Engineer Control Deck (touch + mouse + keyboard hints) -->
+    <div id="control-deck" class="control-deck hidden">
+      <div class="deck-group">
+        <span class="deck-title">DRIVE [A / D]</span>
+        <div class="deck-buttons">
+          <button id="ctrl-rev" class="ctrl-btn" title="Reverse / Slow (A / Left)">◀ REV</button>
+          <button id="ctrl-brake" class="ctrl-btn" title="Emergency Brake (Space)">■ BRAKE</button>
+          <button id="ctrl-fwd" class="ctrl-btn" title="Throttle Forward (D / Right)">FWD ▶</button>
+        </div>
+      </div>
+
+      <div class="deck-group">
+        <span class="deck-title">THERMAL REGULATOR [W / S]</span>
+        <div class="deck-buttons">
+          <button id="ctrl-cool" class="ctrl-btn cool" title="Vent / Cool Strip (S / Down)">❄ COOL</button>
+          <button id="ctrl-heat" class="ctrl-btn heat" title="Engage Heater (W / Up)">🔥 HEAT</button>
+        </div>
+      </div>
+
+      <div class="deck-group">
+        <span class="deck-title">PROGRESS</span>
+        <div class="progress-wrap">
+          <div id="hud-progress-fill" class="progress-fill" style="width: 0%"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Main Menu Overlay -->
+    <section id="main-menu" class="overlay-screen">
+      <div class="menu-panel">
+        <div class="brand-badge">ALPINE ENGINEERING STRATEGY</div>
+        <h1 class="game-title">GONDOLA <span>BIMETALLIC</span></h1>
+        <p class="game-subtitle">
+          Master thermal expansion, balance cable tension, and guide the aerial tramway safely to the summit before the blizzard hits.
+        </p>
+
+        <div class="menu-actions">
+          <button id="btn-play" class="btn btn-primary">▶ PLAY</button>
+          <button id="btn-levels" class="btn btn-secondary">⛰ LEVEL SELECTION</button>
+          <button id="btn-instructions" class="btn btn-secondary">📘 INSTRUCTIONS</button>
+        </div>
+
+        <div class="menu-footer">
+          <span>HTML5 Canvas · Pure JS · Zero External Frameworks</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Instructions Modal -->
+    <section id="instructions-screen" class="overlay-screen hidden" aria-modal="true" role="dialog">
+      <div class="modal-panel">
+        <div class="modal-header">
+          <h2>OPERATOR MANUAL</h2>
+          <button id="btn-close-instructions" class="close-btn" aria-label="Close Instructions">✕</button>
+        </div>
+        <div class="modal-body">
+          <p class="manual-intro">
+            Your gondola grips the haul cable using a <strong>bimetallic strip latch</strong>. Because steel and brass expand at different rates, extreme temperatures bend the strip and disengage the grip!
+          </p>
+          <img src="assets/bimetallic-diagram.svg" alt="Bimetallic Latch Thermal Diagram" class="manual-diagram" />
+          <div class="manual-grid">
+            <div class="manual-item">
+              <h3>1. Thermal Management</h3>
+              <p>Keep temperature between <strong>-10°C and +45°C</strong>. Use <strong>W / ↑</strong> to heat in frost pockets and <strong>S / ↓</strong> to cool in geothermal glare zones.</p>
+            </div>
+            <div class="manual-item">
+              <h3>2. Drive &amp; Pylons</h3>
+              <p>Use <strong>D / →</strong> to climb and <strong>A / ←</strong> to slow or reverse. Slow down when crossing steel pylons or during wind gusts to protect <strong>Cable Stability</strong>.</p>
+            </div>
+            <div class="manual-item">
+              <h3>3. Emergency Brake</h3>
+              <p>Hold <strong>Space</strong> to clamp the cable brake if your bimetallic latch slips on a steep span.</p>
+            </div>
+            <div class="manual-item">
+              <h3>4. Win Condition</h3>
+              <p>Reach the <strong>Summit Station</strong> before the storm timer hits zero with Cable Stability above 0%.</p>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button id="btn-instructions-play" class="btn btn-primary">START MISSION</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Level Selection Modal -->
+    <section id="level-screen" class="overlay-screen hidden" aria-modal="true" role="dialog">
+      <div class="modal-panel level-panel">
+        <div class="modal-header">
+          <h2>SELECT TRAMWAY SECTOR</h2>
+          <button id="btn-close-levels" class="close-btn" aria-label="Close Level Selection">✕</button>
+        </div>
+        <div id="level-grid" class="level-grid">
+          <!-- Populated dynamically by game.js -->
+        </div>
+      </div>
+    </section>
+
+    <!-- Pause / Mission Result Overlay -->
+    <section id="result-screen" class="overlay-screen hidden" aria-modal="true" role="dialog">
+      <div class="modal-panel result-panel">
+        <div id="result-badge" class="brand-badge">SECTOR STATUS</div>
+        <h2 id="result-title">MISSION COMPLETE</h2>
+        <p id="result-message">The gondola docked safely at the summit station.</p>
+        <div id="result-stats" class="result-stats"></div>
+        <div class="result-actions">
+          <button id="btn-result-primary" class="btn btn-primary">NEXT SECTOR</button>
+          <button id="btn-result-retry" class="btn btn-secondary">RETRY</button>
+          <button id="btn-result-menu" class="btn btn-ghost">MAIN MENU</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Modular Game Scripts (classic defer scripts for 100% local file:// compatibility) -->
+  <script defer src="js/audio.js"></script>
+  <script defer src="js/levels.js"></script>
+  <script defer src="js/simulation.js"></script>
+  <script defer src="js/renderer.js"></script>
+  <script defer src="game.js"></script>
+</body>
+</html>
