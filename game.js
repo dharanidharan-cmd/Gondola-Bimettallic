@@ -3,7 +3,7 @@
 
   const { LEVELS, SoundEngine, TramwaySimulation, TramwayRenderer } = global.GondolaApp;
 
-  const STORAGE_KEY = 'gondola_bimetallic_stars_v1';
+  const STORAGE_KEY = 'gondola_bimetallic_progress_v2';
 
   class GondolaGame {
     constructor() {
@@ -14,12 +14,13 @@
 
       this.mode = 'MENU'; // MENU | PLAYING | PAUSED | RESULT
       this.currentLevelIndex = 0;
-      this.starsByLevel = this.loadProgress();
+      this.progressData = this.loadProgress();
       this.keys = new Set();
       this.pointerControls = { rev: false, fwd: false, brake: false, cool: false, heat: false };
 
       this.cacheDom();
       this.bindEvents();
+      this.updateContinueButton();
       this.buildLevelGrid();
 
       // Load level 1 in background so the main menu has a live animated alpine tramway!
@@ -52,6 +53,7 @@
       this.levelGrid = document.getElementById('level-grid');
       this.btnMute = document.getElementById('btn-mute');
       this.btnPause = document.getElementById('btn-pause');
+      this.btnContinue = document.getElementById('btn-continue');
 
       this.resultBadge = document.getElementById('result-badge');
       this.resultTitle = document.getElementById('result-title');
@@ -71,6 +73,7 @@
         power: document.getElementById('ctrl-power'),
         latch: document.getElementById('ctrl-latch'),
         mirror: document.getElementById('ctrl-mirror'),
+        mirror2: document.getElementById('ctrl-mirror2'),
         lane: document.getElementById('ctrl-lane')
       };
     }
@@ -81,7 +84,13 @@
       // Menu buttons
       document.getElementById('btn-play').addEventListener('click', () => {
         this.sound.playClick();
-        this.startLevel(this.currentLevelIndex);
+        this.startLevel(0);
+      });
+
+      this.btnContinue.addEventListener('click', () => {
+        this.sound.playClick();
+        const highestIdx = Math.min(LEVELS.length - 1, (this.progressData.unlockedLevel || 1) - 1);
+        this.startLevel(highestIdx);
       });
 
       document.getElementById('btn-instructions').addEventListener('click', () => {
@@ -161,13 +170,18 @@
           return;
         }
         if (e.code === 'KeyR' && !e.repeat && this.mode === 'PLAYING') {
-          this.sim.toggleMirror();
+          this.sim.toggleMirror(0);
           return;
         }
-        if ((e.code === 'Tab' || e.code === 'Digit1' || e.code === 'Digit2') && !e.repeat && this.mode === 'PLAYING') {
+        if (e.code === 'KeyT' && !e.repeat && this.mode === 'PLAYING') {
+          this.sim.toggleMirror(1);
+          return;
+        }
+        if ((e.code === 'Tab' || e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3') && !e.repeat && this.mode === 'PLAYING') {
           e.preventDefault();
           if (e.code === 'Digit1') this.sim.selectLane(0);
           else if (e.code === 'Digit2') this.sim.selectLane(1);
+          else if (e.code === 'Digit3') this.sim.selectLane(2);
           else this.sim.cycleLane();
           return;
         }
@@ -191,7 +205,7 @@
       this.canvas.addEventListener('pointermove', (e) => {
         if (this.mode !== 'PLAYING') {
           this.renderer.hoveredLatch = -1;
-          this.renderer.hoveredMirror = false;
+          this.renderer.hoveredMirror = -1;
           this.canvas.style.cursor = 'default';
           return;
         }
@@ -199,10 +213,10 @@
         const px = e.clientX - rect.left;
         const py = e.clientY - rect.top;
         const idx = this.renderer.hitTestLatch(px, py, this.sim.state);
-        const onMirror = this.renderer.hitTestMirror(px, py);
+        const mIdx = this.renderer.hitTestMirror(px, py, this.sim.state);
         this.renderer.hoveredLatch = idx;
-        this.renderer.hoveredMirror = onMirror;
-        this.canvas.style.cursor = idx >= 0 || onMirror ? 'pointer' : 'default';
+        this.renderer.hoveredMirror = mIdx;
+        this.canvas.style.cursor = idx >= 0 || mIdx >= 0 ? 'pointer' : 'default';
       });
 
       this.canvas.addEventListener('pointerdown', (e) => {
@@ -215,8 +229,9 @@
           this.sim.activateLatch(idx);
           return;
         }
-        if (this.renderer.hitTestMirror(px, py)) {
-          this.sim.toggleMirror();
+        const mIdx = this.renderer.hitTestMirror(px, py, this.sim.state);
+        if (mIdx >= 0) {
+          this.sim.toggleMirror(mIdx);
         }
       });
 
@@ -225,7 +240,10 @@
         if (this.mode === 'PLAYING') this.sim.activateLatch(-1);
       });
       this.ctrlBtns.mirror.addEventListener('click', () => {
-        if (this.mode === 'PLAYING') this.sim.toggleMirror();
+        if (this.mode === 'PLAYING') this.sim.toggleMirror(0);
+      });
+      this.ctrlBtns.mirror2.addEventListener('click', () => {
+        if (this.mode === 'PLAYING') this.sim.toggleMirror(1);
       });
       this.ctrlBtns.lane.addEventListener('click', () => {
         if (this.mode === 'PLAYING') this.sim.cycleLane();
@@ -251,41 +269,77 @@
 
     loadProgress() {
       try {
-        return JSON.parse(global.localStorage.getItem(STORAGE_KEY) || '{}');
+        const parsed = JSON.parse(global.localStorage.getItem(STORAGE_KEY) || 'null');
+        if (parsed && typeof parsed.unlockedLevel === 'number') {
+          return parsed;
+        }
       } catch {
-        return {};
+        // Fallback to default
       }
+      return { unlockedLevel: 1, stars: {}, bestScores: {} };
     }
 
-    saveProgress(levelId, stars) {
-      const prev = this.starsByLevel[levelId] || 0;
-      if (stars > prev) {
-        this.starsByLevel[levelId] = stars;
-        try {
-          global.localStorage.setItem(STORAGE_KEY, JSON.stringify(this.starsByLevel));
-        } catch {
-          // Ignore storage quota errors in restricted environments
-        }
+    saveProgress(levelId, stars, score) {
+      const p = this.progressData;
+      p.stars[levelId] = Math.max(p.stars[levelId] || 0, stars);
+      p.bestScores[levelId] = Math.max(p.bestScores[levelId] || 0, score);
+      if (levelId >= p.unlockedLevel && levelId < LEVELS.length) {
+        p.unlockedLevel = levelId + 1;
+      }
+      try {
+        global.localStorage.setItem(STORAGE_KEY, JSON.stringify(p));
+      } catch {
+        // Ignore storage quota errors
+      }
+      this.updateContinueButton();
+    }
+
+    updateContinueButton() {
+      if (this.progressData.unlockedLevel > 1) {
+        this.btnContinue.classList.remove('hidden');
+        this.btnContinue.textContent = `⏩ CONTINUE (SECTOR ${this.progressData.unlockedLevel})`;
+      } else {
+        this.btnContinue.classList.add('hidden');
       }
     }
 
     buildLevelGrid() {
       this.levelGrid.innerHTML = '';
+      const unlocked = this.progressData.unlockedLevel || 1;
       LEVELS.forEach((lvl, idx) => {
-        const stars = this.starsByLevel[lvl.id] || 0;
+        const isUnlocked = lvl.id <= unlocked;
+        const stars = this.progressData.stars[lvl.id] || 0;
+        const bestScore = this.progressData.bestScores[lvl.id] || 0;
+        const completed = stars > 0;
+
         const card = document.createElement('button');
-        card.className = 'level-card-btn';
+        card.className = `level-card-btn${isUnlocked ? '' : ' locked'}`;
+        card.disabled = !isUnlocked;
+
+        const statusLabel = !isUnlocked
+          ? '🔒 LOCKED'
+          : completed
+          ? `✓ COMPLETED · BEST ${bestScore}`
+          : '● AVAILABLE';
+        const actionLabel = !isUnlocked ? 'LOCKED' : completed ? 'REPLAY' : 'CONTINUE';
+
         card.innerHTML = `
-          <div class="lvl-num">SECTOR ${lvl.id} · ${lvl.difficulty}</div>
+          <div class="lvl-num">LEVEL ${lvl.id} · ${lvl.difficulty}</div>
           <div class="lvl-name">${lvl.name}</div>
-          <div class="lvl-meta">${lvl.description}</div>
+          <div class="lvl-meta">${lvl.objective}</div>
           <div class="lvl-stars">${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}</div>
+          <div class="lvl-status-row">
+            <span>${statusLabel}</span>
+            <span class="lvl-action-pill">${actionLabel}</span>
+          </div>
         `;
-        card.addEventListener('click', () => {
-          this.sound.playClick();
-          this.levelScreen.classList.add('hidden');
-          this.startLevel(idx);
-        });
+        if (isUnlocked) {
+          card.addEventListener('click', () => {
+            this.sound.playClick();
+            this.levelScreen.classList.add('hidden');
+            this.startLevel(idx);
+          });
+        }
         this.levelGrid.appendChild(card);
       });
     }
@@ -307,6 +361,7 @@
 
       this.hudLevel.textContent = `LVL ${level.id} · ${level.name}`;
       this.laneDeckGroup.classList.toggle('hidden', level.lanes.length <= 1);
+      this.ctrlBtns.mirror2.classList.toggle('hidden', (level.mirrorCount || 1) < 2);
       this.syncHud();
     }
 
@@ -411,9 +466,15 @@
       this.ctrlBtns.cool.classList.toggle('switch-flash', s.switches.coolFlash > 0);
       this.ctrlBtns.mirror.classList.toggle('switch-flash', s.switches.mirrorFlash > 0);
 
-      if (s.mirror) {
-        this.ctrlBtns.mirror.textContent = `🪞 ${s.mirror.targetAngle}°`;
-        this.ctrlBtns.mirror.classList.toggle('active', s.mirror.heatEffectLane1 > 0 || s.mirror.heatEffectLane2 > 0);
+      if (s.mirrors && s.mirrors[0]) {
+        this.ctrlBtns.mirror.textContent = `🪞 ${s.mirrors[0].targetAngle}°`;
+        const m1Active = s.mirrors[0].heatOutputs.some((v) => v > 0);
+        this.ctrlBtns.mirror.classList.toggle('active', m1Active);
+      }
+      if (s.mirrors && s.mirrors[1]) {
+        this.ctrlBtns.mirror2.textContent = `🪞 M2 ${s.mirrors[1].targetAngle}°`;
+        const m2Active = s.mirrors[1].heatOutputs.some((v) => v > 0);
+        this.ctrlBtns.mirror2.classList.toggle('active', m2Active);
       }
 
       if (s.lanes.length > 1) {
@@ -430,13 +491,14 @@
 
       if (s.outcome === 'WIN') {
         const stars = s.stability >= 80 && s.timeRemaining >= 20 ? 3 : s.stability >= 50 ? 2 : 1;
-        this.saveProgress(s.level.id, stars);
+        const score = Math.round(s.stability * 10 + s.timeRemaining * 15);
+        this.saveProgress(s.level.id, stars, score);
 
-        this.resultBadge.textContent = `SECTOR ${s.level.id} CLEARED`;
-        this.resultTitle.textContent = 'SUMMIT REACHED';
-        this.resultMessage.textContent = `Gondola docked safely at ${s.level.name} (${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}).`;
+        this.resultBadge.textContent = `LEVEL ${s.level.id} CLEARED`;
+        this.resultTitle.textContent = 'ALL LATCHES ENGAGED';
+        this.resultMessage.textContent = `${s.level.name} complete — Score: ${score} (${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}).`;
         this.btnResultPrimary.textContent =
-          this.currentLevelIndex < LEVELS.length - 1 ? 'NEXT SECTOR' : 'REPLAY FROM SECTOR 1';
+          this.currentLevelIndex < LEVELS.length - 1 ? 'CONTINUE' : 'REPLAY LEVEL 1';
       } else {
         this.resultBadge.textContent = 'EMERGENCY ALERT';
         this.resultTitle.textContent =

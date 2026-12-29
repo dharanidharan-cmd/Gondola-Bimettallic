@@ -543,6 +543,36 @@ body {
   color: #fbbf24;
 }
 
+.level-card-btn.locked {
+  opacity: 0.52;
+  cursor: not-allowed;
+  border-style: dashed;
+}
+
+.level-card-btn.locked:hover {
+  transform: none;
+  border-color: var(--border-steel);
+}
+
+.lvl-status-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 10px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent-ice);
+}
+
+.lvl-action-pill {
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  color: var(--accent-brass);
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10px;
+}
+
 /* ==================== RESULT PANEL ==================== */
 .result-panel {
   max-width: 440px;

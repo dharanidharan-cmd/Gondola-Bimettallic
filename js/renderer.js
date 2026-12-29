@@ -14,7 +14,7 @@
       this.height = 720;
       this.dpr = 1;
       this.hoveredLatch = -1;
-      this.hoveredMirror = false;
+      this.hoveredMirror = -1;
       this.snowflakes = Array.from({ length: 95 }, () => ({
         x: Math.random(),
         y: Math.random(),
@@ -88,18 +88,22 @@
       return Math.atan2(p2.y - p1.y, p2.x - p1.x);
     }
 
-    getMirrorPos() {
+    getMirrorPos(idx = 0) {
       return {
-        x: this.width * 0.20,
-        y: this.height * 0.78
+        x: this.width * (idx === 0 ? 0.18 : 0.34),
+        y: this.height * (idx === 0 ? 0.78 : 0.74)
       };
     }
 
-    hitTestMirror(x, y) {
-      const m = this.getMirrorPos();
-      const dx = x - m.x;
-      const dy = y - (m.y - 26);
-      return dx * dx + dy * dy <= 34 * 34;
+    hitTestMirror(x, y, state) {
+      if (!state || !state.mirrors) return -1;
+      for (let i = 0; i < state.mirrors.length; i++) {
+        const m = this.getMirrorPos(i);
+        const dx = x - m.x;
+        const dy = y - (m.y - 26);
+        if (dx * dx + dy * dy <= 34 * 34) return i;
+      }
+      return -1;
     }
 
     hitTestLatch(x, y, state) {
@@ -142,6 +146,7 @@
       });
 
       this.drawSparks(ctx, state);
+      this.drawThermalParticles(ctx, state);
       this.drawSnow(ctx, w, h, dt, state);
 
       if (showInspector) {
@@ -427,12 +432,15 @@
         if (l.feedback) {
           ctx.font = '800 11px "Segoe UI", sans-serif';
           ctx.textAlign = 'center';
-          ctx.fillStyle = l.feedback === 'SUCCESS' ? '#34d399' : '#f87171';
-          ctx.fillText(
-            l.feedback === 'SUCCESS' ? '✓ LATCH ENGAGED' : '✕ MISALIGNED',
-            anchor.x,
-            anchor.baseY - 36
-          );
+          ctx.fillStyle =
+            l.feedback === 'SUCCESS' ? '#34d399' : l.feedback === 'SEQ' ? '#fbbf24' : '#f87171';
+          const text =
+            l.feedback === 'SUCCESS'
+              ? '✓ LATCH ENGAGED'
+              : l.feedback === 'SEQ'
+              ? '⚠ ACTIVATE IN SEQUENCE'
+              : '✕ MISALIGNED';
+          ctx.fillText(text, anchor.x, anchor.baseY - 36);
         }
 
         ctx.restore();
@@ -533,65 +541,70 @@
     }
 
     drawMirrorPanel(ctx, state) {
-      if (!state.mirror) return;
-      const pos = this.getMirrorPos();
-      const mastTopY = pos.y - 28;
-      const m = state.mirror;
+      if (!state.mirrors) return;
+      state.mirrors.forEach((m, idx) => {
+        const pos = this.getMirrorPos(idx);
+        const mastTopY = pos.y - 28;
+        const maxHeat = Math.max(...m.heatOutputs);
+        const minHeat = Math.min(...m.heatOutputs);
 
-      ctx.save();
-      ctx.strokeStyle = '#64748b';
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.moveTo(pos.x, pos.y + 18);
-      ctx.lineTo(pos.x, mastTopY);
-      ctx.stroke();
-
-      ctx.fillStyle = '#1e293b';
-      ctx.fillRect(pos.x - 14, pos.y + 14, 28, 8);
-
-      // Reflected solar beam toward Lane 1 (45°/90°) or Lane 2 (225°/90°)
-      if ((m.heatEffectLane1 > 0 || m.heatEffectLane2 > 0) && !m.rotating) {
-        const targetLane = m.heatEffectLane2 > m.heatEffectLane1 && state.lanes[1] ? state.lanes[1] : state.lanes[0];
-        const gPos = this.getCablePoint(targetLane.progress, state, targetLane.yShift);
-        const beamGrad = ctx.createLinearGradient(pos.x, mastTopY, gPos.x, gPos.y);
-        beamGrad.addColorStop(0, 'rgba(253, 224, 71, 0.34)');
-        beamGrad.addColorStop(1, 'rgba(253, 224, 71, 0)');
-        ctx.strokeStyle = beamGrad;
-        ctx.lineWidth = 12;
+        ctx.save();
+        ctx.strokeStyle = '#64748b';
+        ctx.lineWidth = 4;
         ctx.beginPath();
-        ctx.moveTo(pos.x, mastTopY);
-        ctx.lineTo(gPos.x, gPos.y);
+        ctx.moveTo(pos.x, pos.y + 18);
+        ctx.lineTo(pos.x, mastTopY);
         ctx.stroke();
-      }
 
-      ctx.save();
-      ctx.translate(pos.x, mastTopY);
-      ctx.rotate((m.angle * Math.PI) / 180);
-      ctx.fillStyle = '#334155';
-      ctx.fillRect(-22, -4, 44, 6);
-      ctx.fillStyle = m.heatEffectLane1 > 0 || m.heatEffectLane2 > 0 ? '#fef08a' : '#7dd3fc';
-      ctx.fillRect(-20, -7, 40, 3.5);
-      ctx.restore();
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(pos.x - 14, pos.y + 14, 28, 8);
 
-      ctx.fillStyle = '#f59e0b';
-      ctx.beginPath();
-      ctx.arc(pos.x, mastTopY, 4.5, 0, Math.PI * 2);
-      ctx.fill();
+        // Reflected solar beam toward target lane when heating
+        if (maxHeat > 0 && !m.rotating) {
+          const targetIdx = m.heatOutputs.findIndex((v) => v === maxHeat);
+          const targetLane = state.lanes[targetIdx] || state.lanes[0];
+          const gPos = this.getCablePoint(targetLane.progress, state, targetLane.yShift);
+          const beamGrad = ctx.createLinearGradient(pos.x, mastTopY, gPos.x, gPos.y);
+          beamGrad.addColorStop(0, 'rgba(253, 224, 71, 0.34)');
+          beamGrad.addColorStop(1, 'rgba(253, 224, 71, 0)');
+          ctx.strokeStyle = beamGrad;
+          ctx.lineWidth = 11;
+          ctx.beginPath();
+          ctx.moveTo(pos.x, mastTopY);
+          ctx.lineTo(gPos.x, gPos.y);
+          ctx.stroke();
+        }
 
-      if (this.hoveredMirror) {
-        ctx.strokeStyle = 'rgba(245, 158, 11, 0.9)';
-        ctx.lineWidth = 2;
+        ctx.save();
+        ctx.translate(pos.x, mastTopY);
+        ctx.rotate((m.angle * Math.PI) / 180);
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(-22, -4, 44, 6);
+        ctx.fillStyle = maxHeat > 0 ? '#fef08a' : minHeat < 0 ? '#38bdf8' : '#7dd3fc';
+        ctx.fillRect(-20, -7, 40, 3.5);
+        ctx.restore();
+
+        ctx.fillStyle = '#f59e0b';
         ctx.beginPath();
-        ctx.arc(pos.x, mastTopY, 28, 0, Math.PI * 2);
-        ctx.stroke();
-      }
+        ctx.arc(pos.x, mastTopY, 4.5, 0, Math.PI * 2);
+        ctx.fill();
 
-      ctx.fillStyle = '#fde68a';
-      ctx.font = '800 10px "Cascadia Code", monospace';
-      ctx.textAlign = 'center';
-      ctx.fillText(`MIRROR: ${Math.round(m.angle)}°`, pos.x, mastTopY - 26);
+        if (this.hoveredMirror === idx) {
+          ctx.strokeStyle = 'rgba(245, 158, 11, 0.9)';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(pos.x, mastTopY, 28, 0, Math.PI * 2);
+          ctx.stroke();
+        }
 
-      ctx.restore();
+        const label = state.mirrors.length > 1 ? `M${idx + 1}: ${Math.round(m.angle)}°` : `MIRROR: ${Math.round(m.angle)}°`;
+        ctx.fillStyle = '#fde68a';
+        ctx.font = '800 10px "Cascadia Code", monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(label, pos.x, mastTopY - 26);
+
+        ctx.restore();
+      });
     }
 
     drawGondola(ctx, state, lane, isActive) {
@@ -610,6 +623,15 @@
 
       ctx.save();
       ctx.rotate(cableAngle);
+
+      // Heating / cooling thermal glow around active gondola grip
+      if (isActive && state.thermalInput !== 0) {
+        ctx.fillStyle =
+          state.thermalInput > 0 ? 'rgba(249, 115, 22, 0.42)' : 'rgba(56, 189, 248, 0.42)';
+        ctx.beginPath();
+        ctx.arc(0, 2, 18, 0, Math.PI * 2);
+        ctx.fill();
+      }
 
       const bend = lane.latchStatus === 'UNLATCHED' ? 7 : lane.latchStatus === 'STRAINED' ? 2.5 : 0;
       ctx.strokeStyle = '#94a3b8';
@@ -681,9 +703,23 @@
       ctx.restore();
     }
 
+    drawThermalParticles(ctx, state) {
+      if (!state.particles || state.particles.length === 0) return;
+      ctx.save();
+      state.particles.forEach((p) => {
+        const anchor = this.getCablePoint(p.tPos, state, p.yShift || 0);
+        ctx.globalAlpha = Math.max(0, p.life / p.maxLife) * 0.85;
+        ctx.fillStyle = p.kind === 'heat' ? '#fb923c' : '#7dd3fc';
+        ctx.beginPath();
+        ctx.arc(anchor.x + p.xOff, anchor.y + p.yOff, p.r, 0, Math.PI * 2);
+        ctx.fill();
+      });
+      ctx.restore();
+    }
+
     drawBimetallicInspector(ctx, state) {
       const boxW = 276;
-      const boxH = state.lanes.length > 1 ? 186 : 122;
+      const boxH = 56 + state.lanes.length * 64;
       const x = 18;
       const y = 92;
 
